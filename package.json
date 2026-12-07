@@ -1,0 +1,62 @@
+{
+  "name": "liseuse",
+  "version": "1.0.0",
+  "description": "Liseuse de cours PDF, avec les démonstrations faites en classe et un connecteur pour son propre Claude",
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win",
+    "release": "electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "katex": "^0.19.1",
+    "marked": "^18.2.0",
+    "pdfjs-dist": "^6.5.438",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "electron": "^45.3.2",
+    "electron-builder": "^26.18.0",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.325"
+  },
+  "productName": "Liseuse",
+  "build": {
+    "appId": "fr.liseuse.app",
+    "productName": "Liseuse",
+    "files": [
+      "src/**/*",
+      "consignes.md",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "src/mcp-stdio.cjs"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    },
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "Document PDF",
+        "role": "Viewer"
+      }
+    ],
+    "publish": {
+      "provider": "github",
+      "owner": "joan-gnz",
+      "repo": "liseuse"
+    },
+    "electronDist": "node_modules/electron/dist",
+    "electronLanguages": [
+      "fr",
+      "en-US"
+    ]
+  },
+  "repository": "https://github.com/joan-gnz/liseuse"
+}
