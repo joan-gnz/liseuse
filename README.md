@@ -113,7 +113,7 @@ La liseuse existe en deux éditions, choisies automatiquement :
 
 Anthropic n'autorise pas une application tierce à utiliser la connexion claude.ai de ses utilisateurs : d'où le connecteur, qui laisse chacun utiliser son propre Claude, plutôt qu'un Claude intégré pour les autres.
 
-**Publier une version** : augmenter `version` dans `package.json`, puis `npm run release` (avec `GH_TOKEN` défini, ou `gh auth token`) : l'installeur est publié sur GitHub Releases, et les liseuses installées se mettent à jour seules au lancement suivant. `npm run dist` construit l'installeur dans `dist/` sans le publier. Sans certificat de signature, Windows SmartScreen affiche « Windows a protégé votre ordinateur » à la première installation : « Informations complémentaires », puis « Exécuter quand même ».
+**Publier une version** : augmenter `version` dans `package.json`, puis `npm run release` (avec `GH_TOKEN` défini, ou `gh auth token`) : l'installeur est publié sur GitHub Releases, et les liseuses installées se mettent à jour seules au lancement suivant. `npm run dist` construit l'installeur dans `dist/` sans le publier. Si l'envoi de l'installeur s'arrête en route (connexion instable), finir à la main : copier `dist/Liseuse Setup x.y.z.exe` en `Liseuse-Setup-x.y.z.exe`, puis `gh release upload vx.y.z Liseuse-Setup-x.y.z.exe dist/latest.yml --clobber`. Sans certificat de signature, Windows SmartScreen affiche « Windows a protégé votre ordinateur » à la première installation : « Informations complémentaires », puis « Exécuter quand même ».
 
 Test de l'édition partagée depuis les sources : `LISEUSE_EDITION=partagee` (avec `LISEUSE_USERDATA` pour ne pas toucher à ton état), `LISEUSE_DEMOS_NOW=1` pour télécharger les démonstrations tout de suite.
 
