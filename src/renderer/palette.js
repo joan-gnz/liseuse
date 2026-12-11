@@ -1,7 +1,7 @@
 // Quick search (Ctrl+K): one field to reach anything in a few keys. It searches the written demonstrations and
 // corrections, the course items (définitions, théorèmes, exercices…), the outline, the post-its, the discussions,
 // the PDFs of the folder and the commands. A number goes to that page; ">" lists only the commands.
-import { $, ctx, el, icon, kbd, norm, commands, run, anchorName, chapterAt, baseName } from './core.js';
+import { $, ctx, el, icon, kbd, norm, commands, run, anchorName, chapterAt, baseName, demoTitle, texText } from './core.js';
 import { openFile, jump, pushHistory } from './viewer.js';
 
 const dlg = $('palette'), input = $('pal-input'), list = $('pal-list');
@@ -20,7 +20,7 @@ const SECTIONS = [
   ['page', 'Page', 1], ['demo', 'Ajouts de l\'agent', 6], ['item', 'Éléments du cours', 8], ['outline', 'Sommaire', 6],
   ['postit', 'Post-it', 5], ['conv', 'Discussions', 5], ['recent', 'Récents', 5], ['file', 'Fichiers', 6], ['cmd', 'Commandes', 8],
 ];
-const ICONS = { demo: 'check', item: 'book', outline: 'list', postit: 'note', conv: 'spark', recent: 'clock', file: 'file', cmd: 'command', page: 'right' };
+const ICONS = { demo: 'tag', item: 'book', outline: 'list', postit: 'note', conv: 'spark', recent: 'clock', file: 'file', cmd: 'command', page: 'right' };
 
 function collect() {
   const out = [];
@@ -28,7 +28,8 @@ function collect() {
   for (const [key, d] of Object.entries(ctx.demos)) {
     const label = key.slice(key.indexOf('/') + 1), no = key.split('/')[0];
     const ch = ctx.chapters.find((c) => c.title.match(/^\s*(\d+)/)?.[1] === no)?.title || `Chapitre ${no}`;
-    add('demo', `${label}${d.title ? ' — ' + d.title : ''}`, ch, () => run('open-demo', key), { right: d.page ? `p. ${d.page}` : '', more: 'demonstration correction redigee ajout' });
+    const title = texText(demoTitle(d.title, label));
+    add('demo', `${label}${title ? ' — ' + title : ''}`, ch, () => run('open-demo', key), { right: d.page ? `p. ${d.page}` : '', more: `demonstration correction redigee ajout ${d.title || ''}` });
   }
   for (const it of ctx.items) {
     add('item', anchorName(it), chapterAt(it.page)?.title || '', () => goToPlace(it.page, it.y), { right: `p. ${it.page}`, more: it.snippet });

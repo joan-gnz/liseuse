@@ -28,7 +28,7 @@ function tex(src, display) {
   const k = (display ? 'D' : 'M') + src;
   let html = texCache.get(k);
   if (html === undefined) {
-    html = katex.renderToString(src, { displayMode: display, throwOnError: false });
+    html = katex.renderToString(src, { displayMode: display, throwOnError: false, strict: 'ignore' });
     if (texCache.size > 3000) texCache.delete(texCache.keys().next().value);
     texCache.set(k, html);
   }

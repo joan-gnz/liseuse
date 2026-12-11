@@ -3,105 +3,91 @@
 // { "<chapter>/<label>": { title, plan: [..], text, corrections: [..], source, written, page } }.
 // The labels start again at 1 in every chapter, hence the chapter number in the key ("12/Démonstration 8").
 //
-// In the PDF, a "Démonstration N" margin label that has a demonstration turns from yellow to green, and the
-// title of an exercise that has a correction is underlined in green. A click shows it on a card just under the
-// statement (on the next page if the statement runs over), in the course's own fonts; the card has two sides,
-// the text and the plan. The "Ajouts" tab lists them all; N / Maj+N go to the next / previous one.
-import { $, api, ctx, el, icon, on, emit, saveSoon, command, run, escapeHtml, chapterAt, anchorAt, toast, idle } from './core.js';
+// In the PDF, the statement that has one gets a small tab hanging from the bottom edge of its box
+// ("Démonstration ▾", "Correction ▾"), and its yellow "Démonstration N" margin label lifts under the mouse.
+// A click on either unfolds the card right there, under the statement, in the course's own fonts, with the
+// plan as a second side. Where the statement ends is worked out from the boxes drawn on the page
+// (demoplace.js), so it does not depend on where the margin label happens to sit. The "Ajouts" tab lists
+// them all; N / Maj+N go to the next / previous one.
+import { $, api, ctx, el, icon, on, emit, saveSoon, command, run, chapterAt, anchorAt, toast, idle, demoTitle as cleanTitle, texText } from './core.js';
 import { pageTextContent, pushHistory, reportCurrent } from './viewer.js';
 import * as md from './markdown.js';
 import { tabShown } from './sidebar.js';
+import * as P from './demoplace.js';
 
-let openDemo = null; // { key, label, tagPage, tagY, cardPage, cardY, cardX (fractions of the page), side: 'front' | 'back' }
+// The open card: { key, label, side: 'front' | 'back', tagPage, owner: { page, y }, end: { page, y, x0, x1 } },
+// positions in PDF points.
+let openDemo = null;
 Object.defineProperty(ctx, 'openDemoKey', { get: () => openDemo?.key || null }); // for Claude (get_context)
-const DEMO_LABEL = /^Démonstration\s+\d+$/;
+const DEMO_LABEL = P.DEMO_LABEL;
+const isExercise = (label) => !DEMO_LABEL.test(label);
+const CARD_GAP = 5;     // pt between the statement's box and the card
 let courseFonts = null; // Promise of { body, bold } font families of the open PDF
-const tagCache = new Map(); // page -> Promise of { demos: [...], exercises: [...], lines }
+const infoCache = new Map();  // page -> Promise of { labels, exercises, pw, ph }: from the text, cheap
+const geoCache = new Map();   // page -> Promise of the page's boxes and lines (demoplace.js): on demand
+const placeCache = new Map(); // "page|label" -> Promise of { owner, end }
 
 // ---------- reading the pages ----------
-function pageDemoTags(n) { return pageInfo(n).then((p) => p.demos); }
-function pageExerciseTitles(n) { return pageInfo(n).then((p) => p.exercises); }
-function textLines(n) { return pageInfo(n).then((p) => p.lines); }
-
 function pageInfo(n) {
-  if (!tagCache.has(n)) tagCache.set(n, pageTextContent(n).then(({ items: tc, pw, ph, vp }) => ({
-    demos: vp ? demoTagsOf(tc, vp) : [], exercises: exerciseTitlesOf(tc, pw, ph), lines: linesOf(tc, pw, ph),
+  if (!infoCache.has(n)) infoCache.set(n, pageTextContent(n).then(({ items: tc, pw, ph }) => ({
+    labels: P.demoLabelsOf(tc, ph), exercises: P.exerciseTitlesOf(tc, pw, ph), pw, ph,
   })));
-  return tagCache.get(n);
+  return infoCache.get(n);
 }
 
-// "Démonstration N" margin labels: [{ label, x, y, angle, w, fh }], fractions of the page width/height.
-function demoTagsOf(tc, vp) {
-  return tc.filter((it) => DEMO_LABEL.test(it.str.trim())).map((it) => {
-    const t = ctx.pdfjsLib.Util.transform(vp.transform, it.transform); // baseline origin and direction, in page pixels
-    return { label: it.str.trim().replace(/\s+/g, ' '), x: t[4] / vp.width, y: t[5] / vp.height,
-      angle: Math.atan2(t[1], t[0]), w: it.width / vp.width, fh: Math.hypot(t[2], t[3]) / vp.width };
-  });
-}
+// Top edges (points) of the course items of page n. The index gives the top of the item's frame (items with
+// `bottom`); an index from before that gave the title's line, a little lower.
+const framedIndex = () => ctx.items.some((it) => Number.isFinite(it.bottom));
+const itemTop = (it, ph, framed) => (framed ? it.y * ph : (it.y + 0.02) * ph - 9);
+function itemTops(n, ph) { const f = framedIndex(); return ctx.items.filter((it) => it.page === n).map((it) => itemTop(it, ph, f)); }
 
-// Exercise titles ("Exercice 2. Exemple…", "Exercice 13∗. …"): the title's first text piece and the pieces that
-// follow it on the same line. Returns [{ label, x, y (baseline), w, fh }], fractions of the page.
-function exerciseTitlesOf(tc, pw, ph) {
-  // Each chapter ends with its TD, "N. Utilisation des notions du chapitre", whose exercises reuse the same
-  // numbers: leave them alone. Below that heading, and on pages whose running header names it, no button.
-  const heading = tc.find((it) => /^\d+\.\s*Utilisation des notions du chapitre/.test(it.str.trim()));
-  const inTd = !heading && tc.some((it) => it.transform[5] > ph * 0.92 && /Utilisation des notions du chapitre/.test(it.str));
-  if (inTd) return [];
-  const tdY = heading ? heading.transform[5] : -Infinity; // PDF y grows upwards: TD lines have y < tdY
-  const out = [];
-  tc.forEach((it, i) => {
-    const m = it.str.match(/^Exercice\s+(\d+)\b/);
-    const [a, b, , d, x, y] = it.transform;
-    if (!m || Math.abs(b) > 0.01 || y < tdY) return;
-    let line = it.str, x1 = x + it.width;
-    // Same line: within 5 pt, since the star of "Exercice 13∗." is a superscript about 3.6 pt higher.
-    for (let j = i + 1; j < tc.length && Math.abs(tc[j].transform[5] - y) < 5 && line.length < 200; j++) {
-      if (!tc[j].str) break;
-      line += tc[j].str; x1 = Math.max(x1, tc[j].transform[4] + tc[j].width);
-    }
-    if (!/^Exercice\s+\d+\s*[*∗⋆]?\s*\./.test(line)) return; // a mention in a sentence, not a title
-    const fh = Math.abs(d) || Math.abs(a);
-    out.push({ label: `Exercice ${m[1]}`, x: x / pw, y: (ph - y) / ph, w: (x1 - x) / pw, fh: fh / ph });
-  });
-  return out;
-}
-
-// Horizontal text lines of the text column (header, footer and margins left out), top to bottom.
-function linesOf(tc, pw, ph) {
-  const lines = [];
-  for (const it of tc) {
-    const [a, b, , d, x, y] = it.transform;
-    if (Math.abs(b) > 0.01 || !it.str.trim() || x < pw * 0.08 || x > pw * 0.85) continue;
-    const h = Math.abs(d) || Math.abs(a), top = ph - y - h, bottom = ph - y + h * 0.25;
-    if (top < ph * 0.075 || top > ph * 0.955) continue; // header and footer bands
-    const l = lines.find((q) => Math.abs(q.top - top) < 3);
-    if (l) { l.bottom = Math.max(l.bottom, bottom); l.x = Math.min(l.x, x); } else lines.push({ top, bottom, x });
+// The page's frames come from its drawing operators: asked once per page, and only for pages with a
+// written demonstration.
+function pageGeo(n) {
+  if (!geoCache.has(n)) {
+    const doc = ctx.pdfDoc;
+    geoCache.set(n, (async () => {
+      const [{ items: tc, pw, ph, vp }, page] = await Promise.all([pageTextContent(n), doc.getPage(n)]);
+      const lines = P.linesOf(tc, pw, ph);
+      let shapes = [], rules = [];
+      try { ({ shapes, rules } = P.shapesFromOps(await page.getOperatorList(), ctx.pdfjsLib.OPS, (x, y) => vp.convertToViewportPoint(x, y))); } catch {}
+      return { n, pw, ph, lines, area: P.textArea(rules, ph), boxes: P.boxesOf(shapes, pw, ph), items: itemTops(n, ph) };
+    })());
   }
-  return { lines: lines.sort((p, q) => p.top - q.top), ph, pw, left: Math.min(...lines.map((l) => l.x)) };
+  return geoCache.get(n);
 }
 
-// Where the statement next to a label ends: the first blank of more than 15 pt after it, possibly on the
-// next page. Returns { page, y } with y a fraction of that page's height, a little below the item's box.
-// `back`: how far above the label's baseline the item may start (a slanted margin label sits lower than
-// the item's title; an exercise title is the item's first line).
-const CARD_GAP = 24; // points between the last line of the item and the card: the box's padding, then a margin
-async function statementEnd(n, tag, back = 55) {
-  let { lines, ph } = await textLines(n);
-  const tagTop = tag.y * ph - back;
-  let prev = null;
-  for (let page = n; page <= Math.min(n + 1, ctx.pdfDoc.numPages); page++) {
-    if (page !== n) ({ lines, ph } = await textLines(page));
-    for (const l of lines) {
-      if (page === n && l.top < tagTop) continue;
-      if (prev && page === prev.page && l.top - prev.bottom > 15) return { page, y: (prev.bottom + CARD_GAP) / ph };
-      prev = { ...l, page };
+// Where the statement of a label (or exercise title) on page n starts and ends.
+function placement(t, n) {
+  const id = `${n}|${t.label}`;
+  if (!placeCache.has(id)) placeCache.set(id, (async () => {
+    const g = await pageGeo(n);
+    const y = t.corners ? P.labelOwnerTop(g, t) : t.top;
+    const last = ctx.pdfDoc.numPages;
+    let end = await P.statementEnd(pageGeo, last, n, y);
+    // The index (pdfindex.js) knows the frames too: where the item's frame ends when the page's drawing gave
+    // no box, and the course's own proof that follows it. Without these fields, the same from the page.
+    const framed = framedIndex();
+    const it = framed && ctx.items.find((i) => i.page === n && Math.abs(itemTop(i, g.ph, true) - y) < 12);
+    if (it && !end.boxed && Number.isFinite(it.bottom)) {
+      const p = it.endPage || it.page;
+      end = { ...end, page: p, y: it.bottom * (await pageGeo(p)).ph };
+      if (Number.isFinite(it.x0) && Number.isFinite(it.x1)) Object.assign(end, { x0: it.x0 * g.pw, x1: it.x1 * g.pw });
     }
-    if (!prev || prev.bottom < ph * 0.9 - 40) break; // the statement does not run over to the next page
-    prev = null; // carry on with the next page: its first line follows on
-  }
-  if (prev) return { page: prev.page, y: (prev.bottom + CARD_GAP) / ph };
-  return { page: n, y: tag.y };
+    if (it?.proof && Number.isFinite(it.proof.bottom)) {
+      const p = it.proof.endPage || it.proof.page;
+      end = { ...end, page: p, y: it.proof.bottom * (await pageGeo(p)).ph, proof: true };
+    } else if (!framed) {
+      const proof = await P.proofAfter(pageGeo, last, end);
+      if (proof) end = { ...proof, proof: true };
+    }
+    return { owner: { page: n, y }, end };
+  })());
+  return placeCache.get(id);
 }
+
+// The course item that owns a placement (for the discussions).
+const ownerAnchor = (p, ph) => anchorAt({ page: p.owner.page, y: Math.min(1, p.owner.y / ph + 0.02) });
 
 // The open PDF's body and bold fonts: the most used 10 pt font, and the font of the bold item titles.
 function pdfFonts() {
@@ -119,7 +105,10 @@ function pdfFonts() {
     }
     const body = [...count].sort((p, q) => q[1] - p[1])[0]?.[0];
     const loaded = (f) => f && [...document.fonts].some((x) => x.family.replace(/"/g, '') === f && x.status === 'loaded');
-    return { body: loaded(body) ? body : null, bold: loaded(bold) ? bold : null };
+    const fonts = { body: loaded(body) ? body : null, bold: loaded(bold) ? bold : null };
+    // The tabs and the cards on the pages use them (CSS variables of the viewer).
+    for (const [k, f] of Object.entries(fonts)) if (f) $('viewer').style.setProperty(`--demo-${k}`, `"${f}"`);
+    return fonts;
   })().catch(() => ({}));
   return courseFonts;
 }
@@ -130,82 +119,101 @@ function demoKey(label, n) {
   return no ? `${no}/${label}` : label;
 }
 const splitKey = (key) => { const i = key.indexOf('/'); return { no: i > 0 ? key.slice(0, i) : null, label: key.slice(i + 1) }; };
+const shortLabel = (label) => label.replace(/^Démonstration/, 'Démo').replace(/^Exercice/, 'Ex.');
 
-// ---------- the labels on the page ----------
-// The label's rectangle on the page (CSS pixels): the printed label is a little larger than its text.
-function tagCorners(t, W, H) {
-  const fh = t.fh * W, w = t.w * W, px = fh, below = fh * 1.2, above = fh * 0.85; // measured on the printed label, border included
-  const ux = Math.cos(t.angle), uy = Math.sin(t.angle), upx = Math.sin(t.angle), upy = -Math.cos(t.angle);
-  const ox = t.x * W, oy = t.y * H;
-  return [[-px, -below], [w + px, -below], [w + px, fh + above], [-px, fh + above]].map(([s, u]) => [ox + ux * s + upx * u, oy + uy * s + upy * u]);
-}
-const bbox = (corners) => {
-  const xs = corners.map((c) => c[0]), ys = corners.map((c) => c[1]);
-  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
-};
-const clipTo = (corners, x0, y0) => `polygon(${corners.map(([x, y]) => `${x - x0}px ${y - y0}px`).join(', ')})`;
+// ---------- on the page ----------
+const clipTo = (pts, x0, y0) => `polygon(${pts.map(([x, y]) => `${(x - x0).toFixed(1)}px ${(y - y0).toFixed(1)}px`).join(', ')})`;
 
-// Lays a copy of the label's pixels over it; CSS turns its yellow into green.
-function greenTag(div, corners) {
+// A copy of the printed label's pixels, laid over it: it lifts when the mouse is on the label.
+function liftedTag(div, pts) {
   const src = div.querySelector('.canvasWrapper canvas');
   if (!src || !src.width) return null;
   const W = div.clientWidth, H = div.clientHeight, k = src.width / W;
-  let { x0, y0, x1, y1 } = bbox(corners);
-  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(W, x1); y1 = Math.min(H, y1);
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const x0 = Math.max(0, Math.min(...xs)), y0 = Math.max(0, Math.min(...ys)), x1 = Math.min(W, Math.max(...xs)), y1 = Math.min(H, Math.max(...ys));
   const c = document.createElement('canvas');
-  c.className = 'demo-green';
+  c.className = 'demo-lift';
   c.width = Math.max(1, Math.round((x1 - x0) * k)); c.height = Math.max(1, Math.round((y1 - y0) * k));
   c.getContext('2d').drawImage(src, Math.round(x0 * k), Math.round(y0 * k), c.width, c.height, 0, 0, c.width, c.height);
-  Object.assign(c.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px`, clipPath: clipTo(corners, x0, y0) });
+  Object.assign(c.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px`, clipPath: clipTo(pts, x0, y0) });
   return c;
 }
 
+const OVERLAYS = ':scope > .demo-hit, :scope > .demo-lift, :scope > .demo-pull, :scope > .demo-card';
 async function drawDemoTags(div, n) {
   if (!ctx.pdfDoc || !Object.keys(ctx.demos).length) return;
-  const doc = ctx.pdfDoc, { demos: tags, exercises } = await pageInfo(n);
-  if (doc !== ctx.pdfDoc) return;
-  div.querySelectorAll(':scope > .demo-tag, :scope > .demo-green, :scope > .demo-card').forEach((e) => e.remove());
-  const W = div.clientWidth, H = div.clientHeight;
-  for (const t of tags) {
+  const doc = ctx.pdfDoc, token = (div._demoToken = {});
+  const stale = () => doc !== ctx.pdfDoc || div._demoToken !== token || !div.isConnected;
+  const info = await pageInfo(n);
+  if (stale()) return;
+  pdfFonts();
+  div.querySelectorAll(OVERLAYS).forEach((e) => e.remove());
+  const W = div.clientWidth, H = div.clientHeight, sx = W / info.pw, sy = H / info.ph;
+  div.style.setProperty('--pt', `${sx}px`); // one PDF point at the page's zoom: the tabs and cards are sized in it
+  // The margin labels: the printed tag is the button, and lifts under the mouse.
+  for (const t of info.labels) {
     const key = demoKey(t.label, n), d = ctx.demos[key];
     if (!d) continue;
-    const corners = tagCorners(t, W, H);
-    const g = greenTag(div, corners);
-    if (g) div.append(g);
-    const { x0, y0, x1, y1 } = bbox(corners);
+    const pts = t.corners.map(([x, y]) => [x * sx, y * sy]);
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const x0 = Math.min(...xs), y0 = Math.min(...ys);
     const b = el('button', {
-      className: 'demo-tag' + (openDemo?.key === key ? ' open' : ''),
-      style: { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px`, clipPath: clipTo(corners, x0, y0) },
-      title: `${t.label} : ${d.title || ''}\nClic : la démonstration · clic encore : le plan`,
+      className: 'demo-hit' + (openDemo?.key === key ? ' open' : ''),
+      style: { left: `${x0}px`, top: `${y0}px`, width: `${Math.max(...xs) - x0}px`, height: `${Math.max(...ys) - y0}px`, clipPath: clipTo(pts, x0, y0) },
+      title: `${t.label} : ${texText(cleanTitle(d.title, t.label))}\nClic : la démonstration faite en classe · clic encore : le plan`,
+      'aria-label': `${t.label}, démonstration rédigée`,
     });
-    b.onclick = (e) => { e.stopPropagation(); clickDemoTag(key, t, n); };
+    b.onclick = (e) => { e.stopPropagation(); clickTag(key, t, n); };
     div.append(b);
+    const lift = liftedTag(div, pts);
+    if (lift) { if (openDemo?.key === key) lift.classList.add('open'); div.append(lift); }
   }
-  // Exercises have no margin label: their title is the button, underlined in green when a correction exists.
-  for (const t of exercises) {
+  // Exercise titles: the title is the button.
+  for (const t of info.exercises) {
     const key = demoKey(t.label, n), d = ctx.demos[key];
     if (!d) continue;
     const b = el('button', {
-      className: 'demo-tag ex-tag' + (openDemo?.key === key ? ' open' : ''),
-      style: { left: `${t.x * W - 2}px`, top: `${(t.y - t.fh) * H - 2}px`, width: `${t.w * W + 4}px`, height: `${t.fh * H * 1.3 + 4}px` },
+      className: 'demo-hit ex' + (openDemo?.key === key ? ' open' : ''),
+      style: { left: `${t.x0 * sx - 2}px`, top: `${t.top * sy - 2}px`, width: `${(t.x1 - t.x0) * sx + 4}px`, height: `${(t.base - t.top) * sy * 1.35 + 4}px` },
       title: `${t.label} : la correction faite en classe\nClic : la correction · clic encore : le plan`,
+      'aria-label': `${t.label}, correction rédigée`,
     });
-    b.onclick = (e) => { e.stopPropagation(); clickDemoTag(key, t, n, 14); };
+    b.onclick = (e) => { e.stopPropagation(); clickTag(key, t, n); };
     div.append(b);
   }
-  if (openDemo?.cardPage === n && ctx.demos[openDemo.key]) {
-    const card = await demoCard(ctx.demos[openDemo.key], div);
+  // The tabs hanging under the statements that end on this page (they may start on the page before).
+  const sources = [[n, info]];
+  if (n > 1) sources.unshift([n - 1, await pageInfo(n - 1)]);
+  for (const [m, inf] of sources) {
+    for (const t of [...inf.labels, ...inf.exercises]) {
+      const key = demoKey(t.label, m), d = ctx.demos[key];
+      if (!d || openDemo?.key === key) continue;
+      placement(t, m).then((p) => {
+        if (stale() || p.end.page !== n || openDemo?.key === key) return;
+        const ex = isExercise(t.label);
+        const tab = el('button', {
+          className: 'demo-pull' + (isNew(d) ? ' fresh' : ''),
+          style: { left: `${(p.end.x1 / info.pw) * 100}%`, top: `${(p.end.y / info.ph) * 100}%` },
+          title: `${t.label} — ${texText(cleanTitle(d.title, t.label))}\nClic : ${ex ? 'la correction' : 'la démonstration'} faite en classe`,
+        }, el('span', { textContent: ex ? 'Correction' : 'Démonstration' }), icon('down'));
+        tab.onclick = (e) => { e.stopPropagation(); clickTag(key, t, m); };
+        div.append(tab);
+      }).catch((e) => console.error('[demos]', e));
+    }
+  }
+  if (openDemo?.end.page === n && ctx.demos[openDemo.key]) {
+    const o = openDemo, card = await demoCard(ctx.demos[o.key], div, info, o);
+    if (stale() || openDemo !== o) return;
     div.querySelectorAll(':scope > .demo-card').forEach((e) => e.remove());
     div.append(card);
   }
 }
 on('pagerendered', drawDemoTags);
 
-async function clickDemoTag(key, t, n, back) {
+async function clickTag(key, t, n) {
   if (openDemo?.key === key) { flipDemo(); return; }
-  const end = await statementEnd(n, t, back);
-  const { left, pw } = await textLines(end.page); // the text column: its left edge differs on odd and even pages
-  openDemo = { key, label: t.label, tagPage: n, tagY: t.y, cardPage: end.page, cardY: end.y, cardX: Number.isFinite(left) ? left / pw : 0.12, side: 'front' };
+  const p = await placement(t, n);
+  openDemo = { key, label: t.label, tagPage: n, owner: p.owner, end: p.end, side: 'front' };
   reportCurrent();
   if (!md.ready()) await md.load();
   refreshDemos();
@@ -214,12 +222,11 @@ async function clickDemoTag(key, t, n, back) {
 function closeDemo() { if (!openDemo) return false; openDemo = null; refreshDemos(); markListOpen(); reportCurrent(); return true; }
 
 // Opens a demo card from its key ("12/Démonstration 8", "11/Exercice 13"), as a click on its label would,
-// and scrolls so that the card's top edge is a quarter down the viewer.
+// and scrolls so that the statement's title and the card's beginning are both in view.
 export async function openDemoByKey(key, side = 'front') {
   const d = ctx.demos[key];
   if (!ctx.pdfDoc || !d) return false;
   const { no, label } = splitKey(key);
-  const exercise = !DEMO_LABEL.test(label);
   // The page recorded by the agent first (and its neighbours: the course may have moved a little), then the chapter.
   const order = [];
   if (d.page) order.push(d.page, d.page - 1, d.page + 1, d.page - 2, d.page + 2);
@@ -231,56 +238,66 @@ export async function openDemoByKey(key, side = 'front') {
   for (const n of order) {
     if (n < 1 || n > ctx.pdfDoc.numPages || seen.has(n)) continue;
     seen.add(n);
-    const t = (await (exercise ? pageExerciseTitles(n) : pageDemoTags(n))).find((x) => demoKey(x.label, n) === key);
+    const info = await pageInfo(n);
+    const t = (isExercise(label) ? info.exercises : info.labels).find((x) => demoKey(x.label, n) === key);
     if (!t) continue;
     openDemo = null;
-    await clickDemoTag(key, t, n, exercise ? 14 : undefined);
+    await clickTag(key, t, n);
     if (!openDemo) return false;
     if (side === 'back') { openDemo.side = 'back'; refreshDemos(); }
     pushHistory();
-    const box = $('viewerContainer'), div = ctx.viewer.getPageView(openDemo.cardPage - 1)?.div;
-    if (div) box.scrollTop = div.offsetTop + openDemo.cardY * div.clientHeight - box.clientHeight / 4;
+    await scrollToCard();
     return true;
   }
-  toast(`${label} : étiquette introuvable dans ce PDF.`);
+  toast(`${label} : introuvable dans ce PDF.`);
   return false;
+}
+// The statement's title a little below the top of the viewer, unless the card would then start too low.
+async function scrollToCard() {
+  const box = $('viewerContainer'), o = openDemo;
+  const at = async (page, y) => { const div = ctx.viewer.getPageView(page - 1)?.div; return div ? div.offsetTop + y / (await pageInfo(page)).ph * div.clientHeight : null; };
+  const top = await at(o.owner.page, o.owner.y), card = await at(o.end.page, o.end.y);
+  if (top === null || card === null || openDemo !== o) return;
+  let s = top - box.clientHeight * 0.1;
+  if (card - s > box.clientHeight * 0.55) s = card - box.clientHeight * 0.4;
+  box.scrollTop = s;
 }
 
 export function refreshDemos() {
   document.querySelectorAll('#viewer .page[data-page-number]').forEach((div) => {
-    div.querySelectorAll(':scope > .demo-tag, :scope > .demo-green, :scope > .demo-card').forEach((e) => e.remove());
-    drawDemoTags(div, +div.dataset.pageNumber);
+    div.querySelectorAll(OVERLAYS).forEach((e) => e.remove());
+    if (div.querySelector('.canvasWrapper canvas')) drawDemoTags(div, +div.dataset.pageNumber);
   });
 }
 // A click anywhere else on the pages closes the card.
 $('viewerContainer').addEventListener('click', (e) => {
-  if (openDemo && !e.target.closest('.demo-card, .demo-tag')) closeDemo();
+  if (openDemo && !e.target.closest('.demo-card, .demo-hit, .demo-pull')) closeDemo();
 });
 
 // ---------- the card ----------
-async function demoCard(d, div) {
-  const card = el('div', { className: 'demo-card' + (openDemo.side === 'back' ? ' back' : '') });
-  card.style.fontSize = `${div.clientWidth * 10 / 595.28}px`; // the course's 10 pt, at the page's zoom
-  card.style.top = `${openDemo.cardY * 100}%`;
-  card.style.left = `${openDemo.cardX * 100}%`;
-  const f = await pdfFonts();
-  if (f.body) card.style.setProperty('--demo-font', `"${f.body}"`);
-  if (f.bold) card.style.setProperty('--demo-bold', `"${f.bold}"`);
-  const exercise = !DEMO_LABEL.test(openDemo.label);
+async function demoCard(d, div, info, o) {
+  const ex = isExercise(o.label);
+  const card = el('div', { className: 'demo-card' + (o.side === 'back' ? ' back' : '') + (ex ? ' ex' : '') });
+  card.style.top = `${((o.end.y + CARD_GAP) / info.ph) * 100}%`;
+  card.style.left = `${(o.end.x0 / info.pw) * 100}%`;
+  card.style.width = `${((o.end.x1 - o.end.x0) / info.pw) * 100}%`;
+  await pdfFonts();
   const seg = el('div', { className: 'demo-seg', role: 'tablist' },
-    el('button', { textContent: exercise ? 'Correction' : 'Démonstration', className: openDemo.side === 'front' ? 'on' : '', dataset: { side: 'front' } }),
-    el('button', { textContent: 'Plan', className: openDemo.side === 'back' ? 'on' : '', dataset: { side: 'back' }, title: 'Le plan en quelques points (P)' }));
-  seg.onclick = (e) => { const b = e.target.closest('button'); if (b && b.dataset.side !== openDemo.side) flipDemo(); };
-  const bar = el('div', { className: 'demo-bar' },
-    el('span', { className: 'demo-title', innerHTML: `${escapeHtml(openDemo.label)}${d.title ? ' — ' + md.renderInline(d.title) : ''}` }),
+    el('button', { textContent: ex ? 'Correction' : 'Démonstration', className: o.side === 'front' ? 'on' : '', role: 'tab', dataset: { side: 'front' } }),
+    el('button', { textContent: 'Plan', className: o.side === 'back' ? 'on' : '', role: 'tab', dataset: { side: 'back' }, title: 'Le plan en quelques points (P)' }));
+  seg.onclick = (e) => { const b = e.target.closest('button'); if (b && b.dataset.side !== o.side) flipDemo(); };
+  const title = cleanTitle(d.title, o.label);
+  const head = el('div', { className: 'demo-head' },
+    el('div', { className: 'demo-name' },
+      el('span', { className: 'demo-kind', textContent: o.label }),
+      title ? el('span', { className: 'demo-title', innerHTML: md.renderInline(title) }) : null),
     seg,
-    el('button', { className: 'demo-btn', title: 'Poser une question à Claude sur cette ' + (exercise ? 'correction' : 'démonstration'), onclick: (e) => { e.stopPropagation(); askAboutDemo(openDemo.key); } }, icon('spark')),
-    el('button', { className: 'demo-btn', title: 'Fermer (Échap)', onclick: (e) => { e.stopPropagation(); closeDemo(); } }, icon('x')));
+      el('button', { className: 'demo-btn', title: (api.edition === 'partagee' ? 'Préparer une question pour ton Claude' : 'Poser une question à Claude') + ' sur cette ' + (ex ? 'correction' : 'démonstration'), 'aria-label': 'Demander à Claude', onclick: (e) => { e.stopPropagation(); askAboutDemo(o.key); } }, icon('spark')),
+    el('button', { className: 'demo-btn', title: 'Fermer (Échap)', 'aria-label': 'Fermer', onclick: (e) => { e.stopPropagation(); closeDemo(); } }, icon('x')));
   const body = el('div', { className: 'demo-body' });
-  if (openDemo.side === 'back') body.innerHTML = `<ol class="demo-plan">${(d.plan || []).map((p) => `<li>${md.renderInline(p)}</li>`).join('')}</ol>`;
+  if (o.side === 'back') body.innerHTML = `<ol class="demo-plan">${(d.plan || []).map((p) => `<li>${md.renderInline(p)}</li>`).join('')}</ol>`;
   else body.innerHTML = md.renderDemoMarkdown(d.text || '');
   const foot = el('div', { className: 'demo-foot' });
-  if (d.source) foot.append(el('div', { className: 'demo-src', textContent: d.source }));
   // What the agent corrected or completed in the notes: shown on demand, it says how far to trust the text.
   if (d.corrections?.length) {
     const det = el('details', { className: 'demo-corr' },
@@ -290,7 +307,9 @@ async function demoCard(d, div) {
     det.open = !!ctx.state.showCorrections;
     foot.append(det);
   }
-  card.append(bar, body, foot);
+  if (d.source) foot.append(el('div', { className: 'demo-src', textContent: d.source }));
+  card.append(head, body);
+  if (foot.childNodes.length) card.append(foot);
   card.addEventListener('click', (e) => e.stopPropagation());
   return card;
 }
@@ -305,22 +324,23 @@ function flipDemo() {
 async function askAboutDemo(key) {
   const d = ctx.demos[key];
   if (!d) return;
-  const a = openDemo?.key === key ? anchorAt({ page: openDemo.tagPage, y: Math.max(0, openDemo.tagY - 0.01) }) : null;
+  let a = null;
+  if (openDemo?.key === key) a = ownerAnchor(openDemo, (await pageInfo(openDemo.owner.page)).ph);
   run('chat-show');
   if (a) run('open-conv', a);
-  const { label } = splitKey(key);
-  run('chat-attach', `[${!DEMO_LABEL.test(label) ? 'Correction' : 'Démonstration'} rédigée « ${key} »${d.title ? ` (${d.title})` : ''}, affichée à l'écran : lis-la avec read_demo.]`,
-    `${label}${d.title ? ' — ' + d.title : ''} (rédigée)`);
+  const { label } = splitKey(key), title = cleanTitle(d.title, label);
+  run('chat-attach', `[${isExercise(label) ? 'Correction' : 'Démonstration'} rédigée « ${key} »${title ? ` (${title})` : ''}, affichée à l'écran : lis-la avec read_demo.]`,
+    `${label}${title ? ' — ' + texText(title) : ''} (rédigée)`);
 }
 
-// The demonstration written for a course item, if any: a label or exercise title just under the item.
+// The demonstration written for a course item, if any: a label or exercise title whose statement is that item.
 ctx.demoForAnchor = async (a) => {
   if (!a || a.kind === 'chapitre' || !Object.keys(ctx.demos).length || !ctx.pdfDoc) return null;
   for (let n = a.page; n <= Math.min(a.page + 1, ctx.pdfDoc.numPages); n++) {
-    const { demos: tags, exercises } = await pageInfo(n);
-    for (const t of [...exercises, ...tags]) {
+    const info = await pageInfo(n);
+    for (const t of [...info.exercises, ...info.labels]) {
       const key = demoKey(t.label, n);
-      if (ctx.demos[key] && anchorAt({ page: n, y: Math.max(0, t.y - 0.01) }).key === a.key) return key;
+      if (ctx.demos[key] && ownerAnchor(await placement(t, n), info.ph).key === a.key) return key;
     }
   }
   return null;
@@ -351,6 +371,7 @@ function updateBadge() {
 const FILTERS = { tout: 'Tout', demo: 'Démonstrations', ex: 'Exercices' };
 export function renderAjouts() {
   const box = $('pane-ajouts');
+  const keep = box.scrollTop;
   box.textContent = '';
   const keys = sortedKeys();
   if (!ctx.pdfDoc) { box.append(el('div', { className: 'empty-note', textContent: 'Aucun PDF ouvert.' })); return; }
@@ -358,44 +379,62 @@ export function renderAjouts() {
     box.append(el('div', { className: 'empty-note', textContent: "Pas encore de démonstration ni de correction rédigée pour ce poly. Elles arrivent toutes seules quand l'agent les a écrites." }));
     return;
   }
+  // Titles carry formulas ("Irrationalité de $\sqrt{2}$"): typeset them once KaTeX is there.
+  const rich = md.ready();
+  if (!rich) md.load().then(() => { if (tabShown('ajouts')) renderAjouts(); });
   const filter = FILTERS[ctx.state.ajoutsFilter] ? ctx.state.ajoutsFilter : 'tout';
   const seg = el('div', { className: 'seg small' });
+  const nDemo = keys.filter((k) => !isExercise(splitKey(k).label)).length;
+  const counts = { tout: keys.length, demo: nDemo, ex: keys.length - nDemo };
   for (const [k, label] of Object.entries(FILTERS)) {
-    seg.append(el('button', { textContent: label, className: k === filter ? 'on' : '', onclick: () => { ctx.state.ajoutsFilter = k; saveSoon(); renderAjouts(); } }));
+    seg.append(el('button', { textContent: label, title: String(counts[k]), className: k === filter ? 'on' : '', onclick: () => { ctx.state.ajoutsFilter = k; saveSoon(); box.scrollTop = 0; renderAjouts(); } }));
   }
-  box.append(el('div', { className: 'seg-row' }, seg, el('span', { className: 'grow' }), el('span', { textContent: `${keys.length} au total` })));
+  box.append(el('div', { className: 'seg-row ajouts-head' }, seg));
   const fresh = keys.filter((k) => isNew(ctx.demos[k]));
   if (fresh.length) {
     box.append(el('div', { className: 'new-banner' },
-      el('span', { textContent: `${fresh.length} nouveau${fresh.length > 1 ? 'x' : ''} depuis ta dernière visite` }),
+      el('span', { className: 'dot-new' }),
+      el('span', { className: 'grow', textContent: `${fresh.length} nouveau${fresh.length > 1 ? 'x' : ''} depuis ta dernière visite` }),
       el('button', { textContent: 'Vu', title: 'Ne plus les marquer comme nouveaux', onclick: () => markSeen() })));
   }
   const cur = ctx.viewer.currentPageNumber, curNo = chapterAt(cur)?.title.match(/^\s*(\d+)/)?.[1];
-  let lastNo, curHead = null;
+  let lastNo, curHead = null, group = null;
   for (const key of keys) {
     const { no, label } = splitKey(key), d = ctx.demos[key];
-    const ex = !DEMO_LABEL.test(label);
+    const ex = isExercise(label);
     if ((filter === 'demo' && ex) || (filter === 'ex' && !ex)) continue;
     if (no !== lastNo) {
-      const h = el('div', { className: 'dir', textContent: chapterTitleOf(no) });
-      box.append(h);
-      if (no === curNo) curHead = h;
+      const h = el('div', { className: 'dir ajouts-chap', textContent: chapterTitleOf(no) });
+      group = el('div', { className: 'ajouts-group' }, h);
+      box.append(group);
+      if (no === curNo) curHead = group;
       lastNo = no;
     }
-    box.append(el('button', {
-      className: 'item ajout' + (openDemo?.key === key ? ' cur' : '') + (d.page === cur ? ' here' : ''),
-      dataset: { key }, title: `${label}${d.title ? ' — ' + d.title : ''}\nClic : ouvrir sous l'énoncé`,
+    const title = cleanTitle(d.title, label);
+    const t = el('span', { className: 'ajout-title' });
+    if (rich && /\$/.test(title)) t.innerHTML = md.renderInline(title); else t.textContent = texText(title);
+    group.append(el('button', {
+      className: 'item ajout' + (ex ? ' is-ex' : '') + (openDemo?.key === key ? ' cur' : '') + (d.page === cur ? ' here' : ''),
+      dataset: { key }, title: `${label}${title ? ' — ' + texText(title) : ''}\nClic : ouvrir sous l'énoncé`,
       onclick: () => openDemoByKey(key),
-    }, el('span', { className: 'ol-page', textContent: d.page || '' }),
-    el('span', { className: 'ajout-kind ' + (ex ? 'ex' : 'demo'), textContent: label.replace(/^Démonstration/, 'Démo').replace(/^Exercice/, 'Ex.') }),
-    el('span', { className: 'ajout-title', textContent: d.title || '' }),
-    isNew(d) ? el('span', { className: 'dot-new', title: 'Nouveau' }) : null));
+    }, el('span', { className: 'ajout-kind', 'aria-hidden': 'true' }),
+    el('span', { className: 'ajout-label', textContent: shortLabel(label) }),
+    t,
+    isNew(d) ? el('span', { className: 'dot-new', title: 'Nouveau' }) : null,
+    el('span', { className: 'ol-page', textContent: d.page || '' })));
   }
-  // The current chapter's additions are in view.
-  if (curHead) requestAnimationFrame(() => { box.scrollTop = curHead.offsetTop - box.offsetTop - 4; });
+  // The current chapter's additions are in view (the first time; after that the list stays where it was).
+  if (keep) box.scrollTop = keep;
+  else if (curHead) requestAnimationFrame(() => { box.scrollTop = curHead.offsetTop - box.offsetTop - 4; });
 }
 function markListOpen() {
-  document.querySelectorAll('#pane-ajouts .ajout').forEach((b) => b.classList.toggle('cur', b.dataset.key === openDemo?.key));
+  let cur = null;
+  document.querySelectorAll('#pane-ajouts .ajout').forEach((b) => { const on = b.dataset.key === openDemo?.key; b.classList.toggle('cur', on); if (on) cur = b; });
+  // The open one stays in view in the list (below the sticky headers).
+  if (cur && tabShown('ajouts')) {
+    const box = $('pane-ajouts'), r = cur.getBoundingClientRect(), b = box.getBoundingClientRect();
+    if (r.top < b.top + 70 || r.bottom > b.bottom - 8) box.scrollTop += r.top - b.top - b.height / 3;
+  }
 }
 function markSeen() {
   const latest = Object.values(ctx.demos).map((d) => d.written || '').sort().at(-1) || new Date().toISOString();
@@ -403,6 +442,7 @@ function markSeen() {
   saveSoon();
   updateBadge();
   if (tabShown('ajouts')) renderAjouts();
+  refreshDemos();
 }
 on('tab', (t) => { if (t === 'ajouts') renderAjouts(); });
 on('page', (n) => { document.querySelectorAll('#pane-ajouts .ajout').forEach((b) => b.classList.toggle('here', ctx.demos[b.dataset.key]?.page === n)); });
@@ -439,8 +479,14 @@ async function loadDemos(file, { announce = false } = {}) {
     if (added.length) toast(`${added.length} nouvel${added.length > 1 ? 's' : ''} ajout${added.length > 1 ? 's' : ''} de l'agent`, { action: { label: 'Voir', run: () => run('side-tab', 'ajouts') } });
   }
 }
-on('file-opening', () => { ctx.demos = {}; openDemo = null; tagCache.clear(); courseFonts = null; updateBadge(); });
+const clearCaches = () => { infoCache.clear(); geoCache.clear(); placeCache.clear(); };
+on('file-opening', () => {
+  ctx.demos = {}; openDemo = null; clearCaches(); courseFonts = null; updateBadge();
+  $('viewer').style.removeProperty('--demo-body'); $('viewer').style.removeProperty('--demo-bold');
+});
 on('course', (file) => loadDemos(file)); // the chapters are known now: demo keys can be read
+// The course items help to find where unboxed statements stop: placements made before they came are redone.
+on('items', () => { geoCache.clear(); placeCache.clear(); if (Object.keys(ctx.demos).length) refreshDemos(); });
 // New demonstrations from Arakis (OneDrive synced the file): reload them for the open course.
 api.onDemosChanged((name) => {
   if (!ctx.currentFile || !name) return;
@@ -456,3 +502,5 @@ command('close-demo', { title: 'Fermer la démonstration', keys: 'Échap', group
 command('open-demo', { hidden: true, run: (key, side) => (key ? openDemoByKey(key, side) : closeDemo()) });
 command('demo-seen', { title: 'Marquer les ajouts comme vus', group: 'Cours', run: markSeen });
 export const demoIsOpen = () => !!openDemo;
+// For the tests: where the open card is.
+export const openDemoState = () => openDemo && JSON.parse(JSON.stringify(openDemo));

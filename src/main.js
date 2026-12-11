@@ -280,13 +280,15 @@ ipcMain.handle('pdf:toc', async (_e, pdf) => {
     return await printedOutline(pdf);
   } catch { return []; }
 });
+// Version 4: the items come from the frames of the PDF too (see pdfindex.js), with bottom, endPage, x0, x1, proof.
+const ITEMS_VERSION = 4;
 async function cachedItems(pdf) {
   const mtime = (await fs.stat(pdf)).mtimeMs;
   const f = dataFile(pdf, 'items');
   const cached = await readJson(f);
-  if (cached?.mtime === mtime && cached.version === 3) return cached.items;
+  if (cached?.mtime === mtime && cached.version === ITEMS_VERSION) return cached.items;
   const list = await pdfItems(pdf);
-  await writeJson(f, { version: 3, mtime, items: list });
+  await writeJson(f, { version: ITEMS_VERSION, mtime, items: list });
   return list;
 }
 

@@ -1,6 +1,7 @@
 /* Liseuse — "study desk".
    Quiet graphite (or paper) chrome that recedes behind the page; one terracotta accent for Claude and the
-   current place; one green for what the agent added to the course (written demonstrations and corrections).
+   current place; one ochre for what the agent added to the course (written demonstrations and corrections),
+   taken from the course's own yellow "Démonstration N" margin labels.
    The UI speaks Segoe UI; Claude's answers speak the course's Computer Modern (KaTeX_Main), so they read like
    the poly. Motion is limited to opacity and transform, and only where it explains something. */
 
@@ -26,8 +27,10 @@
   --accent-text: #e8916f;
   --accent-soft: rgba(217, 119, 87, .14);
   --accent-line: rgba(217, 119, 87, .45);
-  --added: #6fbf8c;       /* what the agent added */
-  --added-soft: rgba(111, 191, 140, .14);
+  --added: #d9b955;       /* what the agent added: the ochre of the course's margin labels */
+  --added-ink: #231b02;   /* text on a filled --added */
+  --added-soft: rgba(217, 185, 85, .15);
+  --ok: #6fbf8c;
   --danger: #e5675d;
   --page-shadow: 0 1px 2px rgba(0,0,0,.35), 0 8px 24px -8px rgba(0,0,0,.55);
   --pop-shadow: 0 2px 6px rgba(0,0,0,.25), 0 16px 40px -12px rgba(0,0,0,.65);
@@ -52,7 +55,7 @@
     --line: #d8d8d5; --line-soft: #e6e6e3;
     --text: #1f1f1d; --muted: #5f5f5b; --faint: #a3a39e; --subtle: #6b6b67; --user: #ebebe8;
     --accent: #c4623f; --accent-hover: #b3552f; --accent-fill: #b04f2c; --accent-fill-hover: #9b4426; --accent-text: #974427; --accent-soft: rgba(196, 98, 63, .11); --accent-line: rgba(196, 98, 63, .4);
-    --added: #2e7d4f; --added-soft: rgba(46, 125, 79, .1);
+    --added: #8f6c00; --added-ink: #ffffff; --added-soft: rgba(196, 160, 40, .14); --ok: #2e7d4f;
     --danger: #c23c32;
     --page-shadow: 0 1px 2px rgba(60,40,20,.12), 0 8px 24px -10px rgba(60,40,20,.26);
     --pop-shadow: 0 2px 6px rgba(60,40,20,.08), 0 16px 40px -12px rgba(60,40,20,.3);
@@ -158,7 +161,7 @@ button.icon.on { color: var(--accent-text); background: var(--accent-soft); }
 #cdp-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
 #cdp-status[data-state="login"] { color: var(--accent-text); border-color: var(--accent-line); }
 #cdp-status[data-state="login"]::before, #cdp-status[data-state="running"]::before { background: var(--accent); }
-#cdp-status[data-state="done"]::before { background: var(--added); }
+#cdp-status[data-state="done"]::before { background: var(--ok); }
 #cdp-status[data-state="error"]::before { background: var(--danger); }
 
 /* reading progress: a hairline under the bar */
@@ -193,7 +196,7 @@ main { position: absolute; top: var(--bar-h); bottom: 0; left: 0; right: 0; disp
 #tabs button[aria-selected="true"] { color: var(--text); background: var(--raised); box-shadow: 0 1px 2px rgba(0,0,0,.2); font-weight: 600; }
 #tabs .count { position: absolute; top: 3px; right: 6px; font: 600 10px/14px var(--ui); color: var(--muted); min-width: 14px; }
 #tabs .count:empty { display: none; }
-#tabs .count.new { color: #fff; background: var(--added); border-radius: 999px; padding: 0 4px; }
+#tabs .count.new { color: var(--added-ink); background: var(--added); border-radius: 999px; padding: 0 4px; }
 .pane { flex: 1; overflow: auto; padding: 2px 8px 24px; min-height: 0; }
 .pane-head { display: flex; align-items: center; gap: 2px; padding: 6px 2px 4px 8px; }
 .pane-title { flex: 1; font-weight: 600; font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -232,17 +235,27 @@ main { position: absolute; top: var(--bar-h); bottom: 0; left: 0; right: 0; disp
 .empty-note { color: var(--muted); padding: 14px 10px; line-height: 1.55; font-size: 13px; }
 .empty-note b { color: var(--text); font-weight: 600; }
 
-/* Ajouts tab */
-.item.ajout { display: flex; align-items: center; gap: 8px; }
-.item.ajout .ol-page { order: 9; margin-left: auto; float: none; }
-.ajout-kind { flex: none; font-size: 11px; font-weight: 600; color: var(--added); background: var(--added-soft); padding: 1px 6px; border-radius: 999px; min-width: 52px; text-align: center; }
-.ajout-kind.ex { color: var(--muted); background: var(--hover); }
-.ajout-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Ajouts tab: one row per addition. Its mark repeats the course: a little slanted yellow tag for a
+   demonstration (the margin label), a little grey box for an exercise correction. */
+.ajouts-head { position: sticky; top: 0; z-index: 2; background: var(--panel); margin: 0 -2px; padding: 4px 2px 8px; flex-wrap: nowrap; }
+.ajouts-chap { position: sticky; top: 38px; z-index: 1; background: var(--panel); margin: 0; padding: 10px 8px 4px; }
+.ajouts-group { padding-bottom: 2px; }
+.item.ajout { display: flex; align-items: flex-start; gap: 8px; padding: 5px 8px 5px 9px; white-space: normal; }
+.ajout-kind { flex: none; width: 12px; height: 7px; border-radius: 1.5px; margin: 6px 2px 0 1px; transform: rotate(-27deg);
+  background: #fbf6dc; border: 1px solid #c9ad3c; box-shadow: 1px 1.2px 0 rgba(0, 0, 0, .22); }
+.is-ex .ajout-kind { transform: none; width: 11px; height: 9px; margin-top: 5px; border-radius: 2px; background: #eeeeee; border-color: #9a9a9a; box-shadow: 1px 1px 0 rgba(0, 0, 0, .18);
+  background-image: linear-gradient(#cfcfcf 0 3px, transparent 3px); }
+.ajout-label { flex: none; min-width: 44px; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.ajout-title { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.ajout-title .katex { font-size: 1.05em; }
+.item.ajout .ol-page { margin-left: 2px; float: none; min-width: 22px; text-align: right; }
 .item.ajout.here { background: var(--hover); }
 .item.ajout.here .ol-page { color: var(--added); font-weight: 600; }
-.item.ajout.cur { background: var(--added-soft); color: var(--text); font-weight: 400; }
+.item.ajout.cur { background: var(--added-soft); color: var(--text); font-weight: 400; box-shadow: inset 2px 0 0 var(--added); }
+.item.ajout.cur .ajout-label { color: var(--added); font-weight: 600; }
 .dot-new { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--added); }
-.new-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 2px 6px; padding: 6px 6px 6px 10px; border-radius: 8px;
+.item.ajout .dot-new { margin-top: 6px; }
+.new-banner { display: flex; align-items: center; gap: 8px; margin: 0 2px 6px; padding: 5px 5px 5px 10px; border-radius: 8px;
   background: var(--added-soft); color: var(--text); font-size: 12.5px; }
 .new-banner button { height: 24px; padding: 0 10px; font-size: 12px; border: 1px solid var(--line); }
 
@@ -344,8 +357,8 @@ svg.empty-ico { width: 40px; height: 40px; stroke-width: 1.2; color: var(--accen
 .connect .connect-title { font-weight: 600; font-size: var(--fs-md); }
 .connect .connect-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .connect .connect-msg { color: var(--muted); }
-.connect.ok { border-color: transparent; background: var(--added-soft); padding: var(--s2) var(--s3); }
-.connect.ok svg.i { width: 14px; height: 14px; color: var(--added); vertical-align: -2px; }
+.connect.ok { border-color: transparent; background: rgba(111, 191, 140, .12); padding: var(--s2) var(--s3); }
+.connect.ok svg.i { width: 14px; height: 14px; color: var(--ok); vertical-align: -2px; }
 .msg { line-height: 1.55; overflow-wrap: anywhere; position: relative; }
 .msg.user {
   background: var(--user); border-radius: 14px 14px 4px 14px; padding: 9px 13px; align-self: flex-end; max-width: 88%;
@@ -521,49 +534,91 @@ dialog[open] { animation: dlg-in .16s var(--ease-out); }
 #cdp-ok:hover { background: var(--accent-fill-hover); }
 
 /* ---------- written demonstrations (project cours-complet) ----------
-   A "Démonstration N" label that has a written demonstration turns green and becomes a button; the
-   demonstration is shown on a card under the statement, in the course's fonts (--demo-font, --demo-bold, set
-   from the PDF), with the plan as a second tab. */
-#viewer .page > .demo-green { position: absolute; pointer-events: none; z-index: 4; filter: hue-rotate(75deg) saturate(1.2); }
-#viewer.dark .page > .demo-green { filter: invert(.9) hue-rotate(255deg) saturate(1.2); }
-#viewer .page > .demo-tag { position: absolute; padding: 0; border: none; cursor: pointer; z-index: 5; background: transparent; border-radius: 3px; }
-#viewer .page > .demo-tag:hover, #viewer .page > .demo-tag.open { background: rgba(46,107,69,.16); }
-#viewer .page > .ex-tag { border-bottom: 2px solid #2e6b45; border-radius: 0; }
-#viewer.dark .page > .ex-tag { border-bottom-color: #6fbf8c; }
-#viewer .page > .demo-card {
-  position: absolute; left: 12%; width: 70.1%; /* the 417 pt text column */ z-index: 6; cursor: auto;
-  font-family: var(--demo-font, KaTeX_Main), KaTeX_Main, serif; line-height: 1.22; color: #000;
-  border-radius: .45em; overflow: hidden; border: 1px solid rgba(30,61,42,.35); background: linear-gradient(90deg, #e3eee6, #fbfdfb);
-  box-shadow: 0 .1em .2em rgba(0,0,0,.15), 0 .6em 1.4em -.4em rgba(0,0,0,.35); animation: card-in .16s var(--ease-out);
+   They live on the paper, so they take the page's colours, not the window theme's: the cream and ochre of
+   the course's yellow "Démonstration N" labels, its Computer Modern (--demo-body, --demo-bold: the PDF's own
+   fonts once known), its rounded boxes with a soft shadow. Sizes follow the page's zoom: --pt is one PDF
+   point on screen (set on the page by demos.js); the card's em is the course's 10 pt. */
+#viewer .page > .demo-hit { position: absolute; padding: 0; border: 0; border-radius: 0; cursor: pointer; z-index: 5; background: transparent; }
+#viewer .page > .demo-hit.ex { border-radius: 3px; transition: background-color .12s ease; }
+#viewer .page > .demo-hit.ex:hover, #viewer .page > .demo-hit.ex.open { background: rgba(214, 180, 60, .16); }
+#viewer .page > .demo-hit:focus-visible { outline: 2px solid #c9ad3c; }
+/* the printed label, lifted a little under the mouse (a copy of its pixels: no colour changes) */
+#viewer .page > .demo-lift { position: absolute; pointer-events: none; z-index: 4; transition: transform .16s var(--ease-out); }
+#viewer .page > .demo-hit:hover + .demo-lift, #viewer .page > .demo-lift.open { transform: translate(-1px, -2px) scale(1.035); filter: drop-shadow(1px 3px 3px rgba(70, 50, 0, .32)); }
+#viewer.dark .page > .demo-lift { filter: invert(.9) hue-rotate(180deg); }
+#viewer.dark .page > .demo-hit:hover + .demo-lift, #viewer.dark .page > .demo-lift.open { filter: invert(.9) hue-rotate(180deg) drop-shadow(1px 3px 3px rgba(0, 0, 0, .5)); }
+
+/* the tab hanging from the bottom edge of the statement's box */
+#viewer .page > .demo-pull {
+  position: absolute; z-index: 5; transform: translate(calc(-100% - 1.1em), -50%); height: auto; gap: .3em;
+  padding: .32em .45em .34em .65em; border-radius: .38em; font: max(calc(var(--pt, 1.33px) * 7.4), 10.5px)/1 var(--demo-bold, var(--demo-body, var(--serif))), var(--serif); letter-spacing: .01em;
+  color: #6b5408; background: #fffdf1; border: 1px solid #d6c055; box-shadow: .06em .1em .22em rgba(90, 70, 0, .2);
+  transition: transform .14s var(--ease-out), background-color .14s ease, border-color .14s ease;
 }
-@keyframes card-in { from { opacity: 0; transform: translateY(-.4em); } }
-.demo-bar { display: flex; align-items: center; gap: .5em; padding: .3em .4em .3em 1em;
-  font-family: var(--demo-bold, var(--demo-font, KaTeX_Main)), KaTeX_Main, serif; font-size: 1.05em;
-  color: #fff; background: linear-gradient(90deg, #1e3d2a, #3d6e4f); }
-.demo-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#viewer .page > .demo-pull svg.i { width: 1.05em; height: 1.05em; stroke-width: 2; margin-right: -.1em; }
+#viewer .page > .demo-pull:hover { background: #fff6cf; border-color: #c4a632; transform: translate(calc(-100% - 1.1em), calc(-50% + .1em)); }
+#viewer .page > .demo-pull:active { transform: translate(calc(-100% - 1.1em), calc(-50% + .18em)); }
+#viewer .page > .demo-pull.fresh::before { content: ""; width: .5em; height: .5em; border-radius: 50%; background: #d49a00; margin-right: .1em; }
+#viewer.dark .page > .demo-pull { color: #ecd27f; background: #2a2414; border-color: #7a6526; box-shadow: .06em .1em .22em rgba(0, 0, 0, .5); }
+#viewer.dark .page > .demo-pull:hover { background: #352d17; border-color: #9a8030; }
+
+/* the card, under the statement, as wide as its box */
+#viewer .page > .demo-card {
+  position: absolute; z-index: 6; cursor: auto; min-width: 22em; color: #161616; font-size: calc(var(--pt, 1.33px) * 10);
+  font-family: var(--demo-body, KaTeX_Main), KaTeX_Main, serif; line-height: 1.3;
+  background: linear-gradient(#fffef7, #fffcef); border: 1px solid #d6c055; border-radius: .42em;
+  box-shadow: .16em .2em 0 rgba(0, 0, 0, .13), 0 .5em 1.4em -.5em rgba(70, 50, 0, .35);
+  animation: card-in .18s var(--ease-out); transform-origin: top center;
+}
+@keyframes card-in { from { opacity: 0; transform: translateY(-.35em) scaleY(.985); } }
+.demo-head { display: flex; align-items: flex-start; gap: .3em; padding: .4em .45em .4em 1.1em; border-radius: .42em .42em 0 0;
+  background: linear-gradient(90deg, #fbf0c2, #fdf6da 45%, rgba(255, 253, 244, 0)); border-bottom: 1px solid #efe2a8; }
+.demo-name { flex: 1; min-width: 0; padding: .32em .4em 0 0; line-height: 1.3; }
+.demo-kind { margin-right: .7em; white-space: nowrap; font: 600 max(.66em, 9.5px)/1 var(--ui); letter-spacing: .08em; text-transform: uppercase; color: #9a7b14; vertical-align: .12em; }
+.demo-title { font-family: var(--demo-bold, var(--demo-body, KaTeX_Main)), KaTeX_Main, serif; font-size: 1em; color: #6b5103; }
 .demo-title .katex { font-size: 1em; }
-.demo-seg { display: flex; background: rgba(0,0,0,.22); border-radius: .5em; padding: .12em; font-family: var(--ui); }
-.demo-seg button { color: rgba(255,255,255,.75); font-size: .78em; padding: .2em .7em; height: auto; border-radius: .4em; }
-.demo-seg button:hover { color: #fff; background: rgba(255,255,255,.1); }
-.demo-seg button.on { color: #1e3d2a; background: #fff; font-weight: 600; }
-.demo-btn { color: #fff; padding: .25em; height: auto; border-radius: .4em; }
-.demo-btn:hover { background: rgba(255,255,255,.14); }
-.demo-btn svg.i { width: 1.15em; height: 1.15em; }
-.demo-body { padding: .9em 1.4em .5em; }
-.demo-body p { margin: 0 0 .4em; }
-.demo-body strong { font-family: var(--demo-bold, inherit), KaTeX_Main, serif; font-weight: normal; }
+.demo-seg { display: flex; flex: none; padding: .12em; border-radius: .55em; background: rgba(140, 110, 10, .1); font-family: var(--ui); }
+.demo-seg button { height: auto; padding: .28em .7em; border-radius: .45em; font-size: max(.74em, 11px); color: #7c6516; }
+.demo-seg button:hover { background: rgba(140, 110, 10, .08); color: #4d3d06; }
+.demo-seg button.on { background: #fffef8; color: #3d3005; font-weight: 600; box-shadow: 0 .05em .15em rgba(90, 70, 0, .22); }
+.demo-btn { flex: none; height: auto; padding: .3em; border-radius: .45em; color: #8d7012; }
+.demo-btn:hover { background: rgba(140, 110, 10, .1); color: #4d3d06; }
+.demo-btn svg.i { width: max(1.15em, 15px); height: max(1.15em, 15px); }
+.demo-body { padding: .75em 1.5em .55em 1.5em; font-size: .93em; }
+.demo-body p { margin: 0 0 .45em; }
+.demo-body > :last-child { margin-bottom: 0; }
+.demo-body strong { font-family: var(--demo-bold, inherit), KaTeX_Main, serif; font-weight: normal; color: #000; }
+.demo-body em { font-style: italic; }
+.demo-body ul, .demo-body ol { margin: .2em 0 .5em; padding-left: 1.4em; }
+.demo-body li { margin: .15em 0; }
 .demo-body .katex { font-size: 1em; }
-.demo-body .katex-display { margin: .4em 0; overflow-x: auto; overflow-y: hidden; }
-.demo-plan { margin: .2em 0 .4em 1.2em; padding: 0; } .demo-plan li { margin: .35em 0; }
-.demo-foot { padding: 0 1.4em .6em; font-size: .78em; color: #2e6b45; }
-.demo-src { font-style: italic; text-align: right; }
-.demo-corr { margin-top: .4em; font-family: var(--ui); }
-.demo-corr summary { cursor: pointer; color: #2e6b45; font-weight: 600; }
-.demo-corr ul { margin: .3em 0 0; padding-left: 1.3em; color: #333; font-family: var(--demo-font, KaTeX_Main), serif; font-size: 1.15em; }
+.demo-body .katex-display { margin: .45em 0; padding: .1em 0; overflow-x: auto; overflow-y: hidden; }
+.demo-plan { margin: .1em 0 .3em; padding: 0 0 0 1.5em; counter-reset: plan; list-style: none; }
+.demo-plan li { margin: .45em 0; position: relative; counter-increment: plan; }
+.demo-plan li::before { content: counter(plan); position: absolute; left: -2.3em; top: .12em; width: 1.6em; height: 1.6em; border-radius: 50%;
+  font: 600 .68em/1.6em var(--ui); text-align: center; color: #6b5103; background: #f6e7a8; }
+.demo-foot { display: flex; align-items: baseline; flex-wrap: wrap; gap: .2em 1em; margin: .2em 1.5em 0; padding: .45em 0 .6em; border-top: 1px solid #f0e6bd;
+  font: max(.74em, 11px)/1.4 var(--ui); color: #8a7a4c; }
+.demo-src { margin-left: auto; font-style: italic; text-align: right; }
+.demo-corr summary { cursor: pointer; color: #86680c; font-weight: 600; list-style-position: inside; }
+.demo-corr summary:hover { color: #5d4806; }
+.demo-corr[open] { flex-basis: 100%; }
+.demo-corr ul { margin: .35em 0 .1em; padding-left: 1.3em; color: #333; font-family: var(--demo-body, KaTeX_Main), serif; font-size: 1.2em; line-height: 1.35; }
 .demo-corr li { margin: .2em 0; }
-#viewer.dark .demo-card { background: linear-gradient(90deg, #17241b, #1e2420); color: #e4e4e4; border-color: rgba(111,191,140,.25); }
-#viewer.dark .demo-foot, #viewer.dark .demo-corr summary { color: #8fc4a2; }
-#viewer.dark .demo-corr ul { color: #c9c9c9; }
+.demo-corr li::marker { color: #c9ad3c; }
+#viewer.dark .demo-card { color: #e6e2d6; background: linear-gradient(#211e15, #1d1a12); border-color: #6c5a22; box-shadow: .16em .2em 0 rgba(0, 0, 0, .35), 0 .5em 1.4em -.5em rgba(0, 0, 0, .7); }
+#viewer.dark .demo-head { background: linear-gradient(90deg, #3a3218, #2c2717 45%, rgba(33, 30, 21, 0)); border-bottom-color: #3e3519; }
+#viewer.dark .demo-kind, #viewer.dark .demo-btn { color: #cdb053; }
+#viewer.dark .demo-title { color: #efd27a; }
+#viewer.dark .demo-body strong { color: #fff; }
+#viewer.dark .demo-seg { background: rgba(230, 200, 100, .1); }
+#viewer.dark .demo-seg button { color: #cdb76d; }
+#viewer.dark .demo-seg button.on { background: #3d3419; color: #f3e2a6; box-shadow: none; }
+#viewer.dark .demo-btn:hover, #viewer.dark .demo-seg button:hover { background: rgba(230, 200, 100, .12); color: #f3e2a6; }
+#viewer.dark .demo-plan li::before { color: #f0d98c; background: #4a3f1b; }
+#viewer.dark .demo-foot { color: #a79a72; border-top-color: #3a321b; }
+#viewer.dark .demo-corr summary { color: #d9bb5a; }
+#viewer.dark .demo-corr ul { color: #cfcabb; }
 
 @media (max-width: 1100px) {
   #btn-palette .ph { display: none; }

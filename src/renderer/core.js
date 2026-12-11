@@ -97,6 +97,42 @@ export function anchorAt({ page, y }) {
 export const relName = (abs) => ctx.files.find((f) => f.abs === abs)?.rel || abs.split(/[\\/]/).pop();
 export const baseName = (abs) => abs.split(/[\\/]/).pop().replace(/\.pdf$/i, '');
 
+// ---------- titles of the written demonstrations ----------
+// The agent sometimes repeats the label in the title ("Exercice 14 — Propriétés de la trace"): not twice.
+export const demoTitle = (title, label) => (title || '').replace(new RegExp(`^\\s*${label.replace(/\s+/g, '\\s+')}\\s*[—–:.-]\\s*`, 'i'), '');
+// Formulas of a title in plain text, where KaTeX is not used (tooltips, quick search):
+// "Irrationalité de $\sqrt{2}$" -> "Irrationalité de √2".
+const TEX = {
+  in: '∈', notin: '∉', iff: '⟺', implies: '⟹', Rightarrow: '⇒', to: '→', mapsto: '↦', infty: '∞', le: '≤', leq: '≤', leqslant: '≤', ge: '≥',
+  geq: '≥', geqslant: '≥', neq: '≠', times: '×', cdot: '·', cdots: '⋯', ldots: '…', dots: '…', sim: '∼', subset: '⊂', cup: '∪', cap: '∩',
+  setminus: '∖', mid: '|', forall: '∀', exists: '∃', wedge: '∧', vee: '∨', circ: '∘', pm: '±', lambda: 'λ', gamma: 'γ', alpha: 'α',
+  beta: 'β', delta: 'δ', Delta: 'Δ', varepsilon: 'ε', epsilon: 'ε', sigma: 'σ', varphi: 'φ', phi: 'φ', pi: 'π', mu: 'μ', theta: 'θ',
+  omega: 'ω', sum: '∑', prod: '∏', int: '∫', sup: 'sup', inf: 'inf', lim: 'lim', ln: 'ln', exp: 'exp', cos: 'cos', sin: 'sin',
+  tan: 'tan', arctan: 'Arctan', Arctan: 'Arctan', det: 'det', ker: 'ker', left: '', right: '', quad: ' ', qquad: ' ',
+};
+const BB = { R: 'ℝ', N: 'ℕ', Z: 'ℤ', Q: 'ℚ', C: 'ℂ', K: '𝕂', D: '𝔻', U: '𝕌' };
+const CAL = { M: 'ℳ', A: '𝒜', I: 'ℐ', P: '𝒫', F: 'ℱ', C: '𝒞', D: '𝒟', E: 'ℰ', L: 'ℒ', S: '𝒮' };
+const SUP = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', n: 'ⁿ', '*': '*', '-': '⁻', '+': '⁺', T: 'ᵀ', k: 'ᵏ', p: 'ᵖ' };
+const SUB = { 0: '₀', 1: '₁', 2: '₂', 3: '₃', 4: '₄', 5: '₅', 6: '₆', 7: '₇', 8: '₈', 9: '₉', n: 'ₙ', k: 'ₖ', i: 'ᵢ', j: 'ⱼ', p: 'ₚ', m: 'ₘ', '+': '₊', '-': '₋' };
+const script = (map, s) => ([...s].every((ch) => map[ch]) ? [...s].map((ch) => map[ch]).join('') : null);
+export function texText(s) {
+  return String(s || '').replace(/\$\$?([^$]+)\$\$?/g, (_, t) => {
+    let prev;
+    do {
+      prev = t;
+      t = t.replace(/\\\{/g, '\u0001').replace(/\\\}/g, '\u0002').replace(/\\mathbb\{(\w)\}/g, (m, x) => BB[x] || x).replace(/\\mathcal\{(\w)\}/g, (m, x) => CAL[x] || x)
+        .replace(/\\(?:mathrm|text|operatorname|mathbf|boldsymbol)\{([^{}]*)\}/g, '$1')
+        .replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, (m, a, b) => `${a.length > 1 ? `(${a})` : a}/${b.length > 1 ? `(${b})` : b}`)
+        .replace(/\\sqrt\{([^{}]*)\}/g, (m, a) => (a.length > 1 ? `√(${a})` : `√${a}`))
+        .replace(/\^\{([^{}]*)\}|\^(\w|\*)/g, (m, a, b) => script(SUP, a ?? b) ?? (a ? `^(${a})` : `^${b}`))
+        .replace(/_\{([^{}]*)\}|_(\w)/g, (m, a, b) => script(SUB, a ?? b) ?? (a ? `_(${a})` : `_${b}`))
+        .replace(/\\overline\{([^{}]*)\}/g, (m, a) => [...a].map((ch) => ch + '\u0305').join(''));
+    } while (t !== prev);
+    return t.replace(/\\([A-Za-z]+)\s*/g, (m, w) => { const v = w in TEX ? TEX[w] : w; return /^[A-Za-z]+$/.test(v) ? v + ' ' : v; }).replace(/\\([{}|,;!: ])/g, (m, x) => (x === '{' || x === '}' || x === '|' ? x : ' '))
+      .replace(/[{}]/g, '').replace(/\u0001/g, '{').replace(/\u0002/g, '}').replace(/\s+/g, ' ').trim();
+  });
+}
+
 // ---------- small UI pieces ----------
 // One row of a collapsible tree. onToggle = null: a leaf (no arrow). fill(childrenEl) is called the first time
 // the branch opens, so a big folded tree costs nothing until it is unfolded.
