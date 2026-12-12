@@ -152,7 +152,7 @@ function drawPostitItem(m, parentEl, depth) {
   }, el('span', { className: 'ol-page', textContent: a.lost ? `anc. ${a.page}` : a.page }), postitDot(m), anchorName(a));
   if (m.text) b.append(el('span', { className: 'postit-text', textContent: m.text }));
   b.onclick = () => {
-    if (!a.lost) jump({ page: a.page });
+    if (!a.lost) jump(a);
     if (!$('chat').hidden) run('open-conv', a);
     openPostitEditor(a, b);
   };
@@ -245,7 +245,7 @@ function postitShortcut() {
   if (!isMarked(a.key)) setMark(a, { on: true });
   const find = () => document.querySelector(`#viewer .postit[data-key="${CSS.escape(a.key)}"]`);
   if (find()) return openPostitEditor(a, find());
-  jump({ page: a.page });
+  jump(a);
   requestAnimationFrame(() => openPostitEditor(a, find() || $('btn-postit')));
 }
 $('btn-postit').onclick = postitShortcut;

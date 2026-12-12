@@ -1,6 +1,6 @@
 {
   "name": "liseuse",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Liseuse de cours PDF, avec les démonstrations faites en classe et un connecteur pour son propre Claude",
   "type": "module",
   "main": "src/main.js",

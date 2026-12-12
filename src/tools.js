@@ -168,8 +168,13 @@ export function readerTools(host, { agent = false } = {}) {
     },
     {
       name: 'show_page', description: 'Affiche une page (ou une ancre) à l\'étudiant dans la liseuse.',
-      shape: { file: fileArg, page: z.number().int().min(1).optional(), anchor: z.string().optional() },
-      run: async ({ file, page, anchor }) => { host.showPage({ file: resolve(file), page, anchor }); return text('Affiché.'); },
+      shape: { file: fileArg, page: z.number().int().min(1).optional(), anchor: z.string().optional(), item_id: z.string().optional().describe('Élément à montrer (id de list_items) : affiche l\'endroit exact, pas seulement sa page.') },
+      run: async ({ file, page, anchor, item_id }) => {
+        const f = resolve(file), it = item_id && (await pdf.items(f)).find((i) => i.id === item_id);
+        if (item_id && !it) return fail(`Élément inconnu : ${item_id}. Utilise un id donné par list_items.`);
+        host.showPage(it ? { file: f, page: it.page, y: it.y } : { file: f, page, anchor });
+        return text('Affiché.');
+      },
     },
 
     // ----- the reader's own actions: what the student can do in the reader, Claude can do too -----

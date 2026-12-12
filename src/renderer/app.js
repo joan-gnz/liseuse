@@ -4,9 +4,9 @@
 import { $, api, ctx, el, icon, on, emit, run, baseName } from './core.js';
 
 // The state and the modules load in parallel: no module reads the state while it loads.
-const [state, { openFile, toggleDark }, { toggleSide, setTab, renderFiles, loadOutline }, , , , , { toggleChat }] = await Promise.all([
+const [state, { openFile, toggleDark }, { toggleSide, setTab, renderFiles, loadOutline }, , , , , { toggleChat }, { renderPins }, { showNewsOnce }] = await Promise.all([
   api.getState(), import('./viewer.js'), import('./sidebar.js'),
-  import('./postits.js'), import('./demos.js'), import('./cdp.js'), import('./keys.js'), import('./chat.js'),
+  import('./postits.js'), import('./demos.js'), import('./cdp.js'), import('./keys.js'), import('./chat.js'), import('./pins.js'), import('./news.js'),
 ]);
 const argFile = state.openFile; delete state.openFile; // a file given on the command line is not saved
 state.lastPages ??= {};
@@ -43,7 +43,8 @@ if (ctx.workspace) {
   try { ctx.files = await api.listPdfs(ctx.workspace); } catch { ctx.files = []; }
 }
 renderFiles();
+renderPins();
 drawEmpty();
-api.cdp.sync(); // listening now: start the Cahier de Prépa update
+showNewsOnce().then(() => api.cdp.sync()); // then the Cahier de Prépa update, which may ask for a login
 if (argFile) openFile(argFile);
 else if (state.file) openFile(state.file);

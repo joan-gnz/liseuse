@@ -10,14 +10,11 @@ let entries = [], shown = [], sel = 0;
 // Scrolls so that a place of the course (page, height in the page) is near the top of the viewer.
 function goToPlace(page, y = 0) {
   if (!ctx.pdfDoc) return;
-  pushHistory();
-  const div = ctx.viewer.getPageView(page - 1)?.div, box = $('viewerContainer');
-  if (div) box.scrollTop = div.offsetTop + y * div.clientHeight - 24;
-  else jump({ page }, false);
+  jump({ page, y });
 }
 
 const SECTIONS = [
-  ['page', 'Page', 1], ['demo', 'Ajouts de l\'agent', 6], ['item', 'Éléments du cours', 8], ['outline', 'Sommaire', 6],
+  ['page', 'Page', 1], ['demo', 'Ajouts de l\'agent', 6], ['item', 'Éléments du cours', 10], ['outline', 'Sommaire', 6],
   ['postit', 'Post-it', 5], ['conv', 'Discussions', 5], ['recent', 'Récents', 5], ['file', 'Fichiers', 6], ['cmd', 'Commandes', 8],
 ];
 const ICONS = { demo: 'tag', item: 'book', outline: 'list', postit: 'note', conv: 'spark', recent: 'clock', file: 'file', cmd: 'command', page: 'right' };
@@ -47,7 +44,7 @@ function collect() {
     if (!c.messages?.length) continue;
     const last = c.messages.findLast((m) => m.role === 'user');
     add('conv', c.anchor.kind === 'chapitre' ? `${c.anchor.label} (général)` : anchorName(c.anchor), last?.text.slice(0, 90) || '',
-      () => { run('chat-show'); run('open-conv', c.anchor); if (!c.anchor.lost) jump({ page: c.anchor.page }); }, { right: `p. ${c.anchor.page}` });
+      () => { run('chat-show'); run('open-conv', c.anchor); if (!c.anchor.lost) jump(c.anchor); }, { right: `p. ${c.anchor.page}` });
   }
   for (const f of ctx.state.recent || []) if (f !== ctx.currentFile) add('recent', baseName(f), f.split(/[\\/]/).slice(-2, -1)[0] || '', () => openFile(f));
   for (const f of ctx.files) add('file', baseName(f.abs), f.rel.split(/[\\/]/).slice(0, -1).join(' › '), () => openFile(f.abs));
@@ -63,6 +60,7 @@ function score(e, words) {
     if (i < 0) return -1;
     s += i === 0 ? 4 : /[\s›—(«'-]/.test(e.hay[i - 1]) ? 2.5 : 1;
     if (norm(e.title).includes(w)) s += 1.5;
+    if (new RegExp(`(^|[^a-z0-9])${w.replace(/[^a-z0-9]/g, '\\$&')}(?![a-z0-9])`).test(norm(e.title))) s += 2; // the whole word: "3" is not "34"
   }
   return s - e.title.length / 400;
 }
@@ -94,7 +92,10 @@ function refresh() {
       const s = words.length ? score(e, words) : 0;
       if (s >= 0) scored.push([s, e]);
     }
-    scored.sort((a, b) => b[0] - a[0]);
+    // Course items and written demonstrations: those of the chapter being read come first.
+    const ch = ctx.pdfDoc && chapterAt(ctx.viewer.currentPageNumber)?.title;
+    const near = (e) => (ch && (e.type === 'item' || e.type === 'demo') && e.sub === ch ? 1 : 0);
+    scored.sort((a, b) => near(b[1]) - near(a[1]) || b[0] - a[0]);
     for (const [, e] of scored) groups.get(e.type)?.push(e);
   }
   list.textContent = '';

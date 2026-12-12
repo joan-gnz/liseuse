@@ -2,7 +2,7 @@
 // chapter one for general questions. The panel shows the discussion of the item in the middle of the screen;
 // Claude may file a question under another item (tool rattacher), and acts in the reader like the student
 // (post-its, demonstration cards, display settings).
-import { $, api, ctx, el, icon, on, emit, saveSoon, command, run, anchorAt, anchorName, chapterAt, debounce, toast, relName } from './core.js';
+import { $, api, ctx, el, icon, on, emit, saveSoon, command, run, anchorAt, anchorName, chapterAt, debounce, toast, relName, norm } from './core.js';
 import { openFile, jump, centerPos, reportCurrent, refit, toggleDark, zoom, fitWidth, toggleFind, find, goBack, goFwd } from './viewer.js';
 import { toggleSide, setTab } from './sidebar.js';
 import { loadStore, saveStore, markDeleted } from './store.js';
@@ -204,7 +204,7 @@ function renderList() {
     if (isMarked(c.anchor.key)) label.prepend(postitDot(store.marks[c.anchor.key]));
     box.append(el('button', {
       className: 'conv-item' + (c.anchor.key === active ? ' cur' : '') + (c.anchor.lost ? ' lost' : ''),
-      onclick: () => { openConv(c.anchor); if (!c.anchor.lost) jump({ page: c.anchor.page }); },
+      onclick: () => { openConv(c.anchor); if (!c.anchor.lost) jump(c.anchor); },
     }, el('span', { className: 'ol-page', textContent: c.anchor.lost ? `anc. p. ${c.anchor.page}` : `p. ${c.anchor.page}` }), label,
     el('span', { className: 'ci-sub', textContent: `${n} question${n > 1 ? 's' : ''} · ${last?.text.slice(0, 70) || ''}` })));
   }
@@ -441,7 +441,7 @@ $('question').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { e.preventDefault(); $('viewerContainer').focus(); }
 });
 $('btn-list').onclick = () => ($('convlist').hidden ? renderList() : renderConv());
-$('conv-title').onclick = () => { const c = getConv(active); if (c && !c.anchor.lost && $('convlist').hidden) jump({ page: c.anchor.page }); };
+$('conv-title').onclick = () => { const c = getConv(active); if (c && !c.anchor.lost && $('convlist').hidden) jump(c.anchor); };
 $('btn-clear').onclick = () => {
   const c = getConv(active);
   if (!c || asking?.conv === c) return;
@@ -475,8 +475,38 @@ messages.addEventListener('click', (e) => {
   // page: then it is in the last PDF named before it in the answer ("[Cours.pdf p. 97] … Proposition 4 [p. 106]").
   let file = (a.dataset.file && byName(a.dataset.file)) || ctx.currentFile;
   if (!a.dataset.file && a.dataset.hint && file === ctx.currentFile && ctx.pdfDoc && page > ctx.pdfDoc.numPages) file = byName(a.dataset.hint) || file;
+  // The item named just before the reference ("la Proposition 4 [p. 106]"): its exact place in the page.
+  const before = textBefore(a);
+  const place = () => { const it = itemNamed(before, page); return { page, y: it?.y }; };
+  if (file === ctx.currentFile) { openFile(file, place()); return; }
   openFile(file, { page });
+  // Another PDF: its items come a little after it opens.
+  const off = on('items', () => {
+    off();
+    const p = place();
+    if (file === ctx.currentFile && ctx.viewer.currentPageNumber === page && p.y !== undefined) jump(p, false);
+  });
 });
+function textBefore(a) {
+  const r = document.createRange(), block = a.closest('p, li, td, h1, h2, h3, h4, blockquote') || a.parentElement;
+  r.setStart(block, 0); r.setEndBefore(a);
+  return plain(r.toString()).slice(-220);
+}
+const plain = (s) => norm(s).replace(/\s+/g, ' ');
+// The item of this page whose label or title is the last one named in the text.
+function itemNamed(text, page) {
+  let best = null, end = -1;
+  for (const it of ctx.items) {
+    if (it.page !== page) continue;
+    for (const name of [it.label, it.title]) {
+      const n = plain(name || '').trim();
+      if (n.length < 5) continue;
+      const i = text.lastIndexOf(n), e = i + n.length;
+      if (i >= 0 && e > end && !(/\d$/.test(n) && /\d/.test(text[e] || ''))) { best = it; end = e; }
+    }
+  }
+  return best;
+}
 
 // Shared edition: the question goes to the student's own Claude, with where they are in the course.
 async function askExternal(q, anchor) {

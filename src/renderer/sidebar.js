@@ -2,6 +2,7 @@
 // and the two tabs drawn by their own modules: Ajouts (demos.js) and Post-it (postits.js).
 import { $, api, ctx, el, icon, on, emit, saveSoon, saveNow, treeNode, command, debounce } from './core.js';
 import { openFile, refit } from './viewer.js';
+import { draggableFile } from './pins.js';
 
 const TABS = ['files', 'outline', 'ajouts', 'postits'];
 export const tabShown = (name) => !$('side').hidden && ctx.state.sideTab === name;
@@ -43,25 +44,26 @@ export async function openWorkspace(dir) {
 export async function pickFolder() { const d = await api.pickFolder(); if (d) { await openWorkspace(d); if ($('side').hidden) toggleSide(true); setTab('files'); } }
 export async function pickFile() { const f = await api.pickFile(); if (f) openFile(f); }
 
-let filesDirty = true;
+let filesDirty = true, showRecent = false;
 export function renderFiles() {
   filesDirty = false;
   const box = $('pane-files');
   box.textContent = '';
+  const recent = (ctx.state.recent || []).filter((f) => f !== ctx.currentFile).slice(0, 6);
   const head = el('div', { className: 'pane-head' },
     el('span', { className: 'pane-title', textContent: ctx.workspace ? ctx.workspace.split(/[\\/]/).pop() : 'Aucun dossier', title: ctx.workspace || '' }),
+    recent.length ? el('button', { className: 'icon sm' + (showRecent ? ' on' : ''), title: 'Fichiers récents', 'aria-label': 'Fichiers récents', 'aria-pressed': String(showRecent), onclick: () => { showRecent = !showRecent; renderFiles(); } }, icon('clock')) : null,
     el('button', { className: 'icon sm', title: 'Ouvrir un dossier (Ctrl+Maj+O)', onclick: pickFolder }, icon('folder')),
     el('button', { className: 'icon sm', title: 'Ouvrir un PDF (Ctrl+O)', onclick: pickFile }, icon('file')));
   box.append(head);
-  // Recent files: one click to go back to the course from a colle programme.
-  const recent = (ctx.state.recent || []).filter((f) => f !== ctx.currentFile).slice(0, 4);
-  if (recent.length) {
+  // Recent files, behind the clock button.
+  if (recent.length && showRecent) {
     box.append(el('div', { className: 'dir', textContent: 'Récents' }));
     for (const f of recent) {
       const parts = f.split(/[\\/]/);
-      box.append(el('button', { className: 'item recent', title: f, dataset: { abs: f }, onclick: () => openFile(f) },
+      box.append(draggableFile(el('button', { className: 'item recent', title: f, dataset: { abs: f }, onclick: () => { showRecent = false; openFile(f); } },
         icon('clock'), el('span', { className: 'grow-text', textContent: parts.at(-1).replace(/\.pdf$/i, '') }),
-        el('span', { className: 'ol-page', textContent: parts.at(-2) || '' })));
+        el('span', { className: 'ol-page', textContent: parts.at(-2) || '' })), f));
     }
     box.append(el('div', { className: 'dir', textContent: 'Dossier' }));
   }
@@ -98,7 +100,7 @@ export function renderFiles() {
     }
     for (const f of node.files) {
       const { row } = treeNode(parentEl, depth, false, null);
-      row.append(el('button', { className: 'item', textContent: f.name, title: f.rel, dataset: { abs: f.abs }, onclick: () => openFile(f.abs) }));
+      row.append(draggableFile(el('button', { className: 'item', textContent: f.name, title: f.rel, dataset: { abs: f.abs }, onclick: () => openFile(f.abs) }), f.abs));
     }
   };
   draw(root, box, 0, '');

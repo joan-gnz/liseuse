@@ -357,7 +357,6 @@ function sortedKeys() {
       || kindOrder(ka.label) - kindOrder(kb.label) || ka.label.localeCompare(kb.label, 'fr', { numeric: true });
   });
 }
-const chapterTitleOf = (no) => ctx.chapters.find((c) => c.title.match(/^\s*(\d+)/)?.[1] === no)?.title || (no ? `Chapitre ${no}` : 'Sans chapitre');
 
 function updateBadge() {
   const all = Object.values(ctx.demos);
@@ -368,72 +367,56 @@ function updateBadge() {
   b.title = fresh ? `${fresh} nouveau${fresh > 1 ? 'x' : ''} sur ${all.length}` : '';
 }
 
-const FILTERS = { tout: 'Tout', demo: 'Démonstrations', ex: 'Exercices' };
+// The tab shows the chapter being read, as numbers only (the title is in the tooltip and on the card).
+const chapterNoAt = (page) => chapterAt(page)?.title.match(/^\s*(\d+)/)?.[1] || '';
+let listedNo = null; // the chapter the list shows
 export function renderAjouts() {
   const box = $('pane-ajouts');
-  const keep = box.scrollTop;
   box.textContent = '';
+  listedNo = null;
   const keys = sortedKeys();
   if (!ctx.pdfDoc) { box.append(el('div', { className: 'empty-note', textContent: 'Aucun PDF ouvert.' })); return; }
   if (!keys.length) {
     box.append(el('div', { className: 'empty-note', textContent: "Pas encore de démonstration ni de correction rédigée pour ce poly. Elles arrivent toutes seules quand l'agent les a écrites." }));
     return;
   }
-  // Titles carry formulas ("Irrationalité de $\sqrt{2}$"): typeset them once KaTeX is there.
-  const rich = md.ready();
-  if (!rich) md.load().then(() => { if (tabShown('ajouts')) renderAjouts(); });
-  const filter = FILTERS[ctx.state.ajoutsFilter] ? ctx.state.ajoutsFilter : 'tout';
-  const seg = el('div', { className: 'seg small' });
-  const nDemo = keys.filter((k) => !isExercise(splitKey(k).label)).length;
-  const counts = { tout: keys.length, demo: nDemo, ex: keys.length - nDemo };
-  for (const [k, label] of Object.entries(FILTERS)) {
-    seg.append(el('button', { textContent: label, title: String(counts[k]), className: k === filter ? 'on' : '', onclick: () => { ctx.state.ajoutsFilter = k; saveSoon(); box.scrollTop = 0; renderAjouts(); } }));
-  }
-  box.append(el('div', { className: 'seg-row ajouts-head' }, seg));
   const fresh = keys.filter((k) => isNew(ctx.demos[k]));
   if (fresh.length) {
     box.append(el('div', { className: 'new-banner' },
       el('span', { className: 'dot-new' }),
-      el('span', { className: 'grow', textContent: `${fresh.length} nouveau${fresh.length > 1 ? 'x' : ''} depuis ta dernière visite` }),
+      el('span', { className: 'grow', textContent: `${fresh.length} nouveau${fresh.length > 1 ? 'x' : ''}` }),
+      el('button', { textContent: 'Voir', title: 'Ouvrir le premier, même dans un autre chapitre', onclick: () => openDemoByKey(fresh[0]) }),
       el('button', { textContent: 'Vu', title: 'Ne plus les marquer comme nouveaux', onclick: () => markSeen() })));
   }
-  const cur = ctx.viewer.currentPageNumber, curNo = chapterAt(cur)?.title.match(/^\s*(\d+)/)?.[1];
-  let lastNo, curHead = null, group = null;
-  for (const key of keys) {
-    const { no, label } = splitKey(key), d = ctx.demos[key];
-    const ex = isExercise(label);
-    if ((filter === 'demo' && ex) || (filter === 'ex' && !ex)) continue;
-    if (no !== lastNo) {
-      const h = el('div', { className: 'dir ajouts-chap', textContent: chapterTitleOf(no) });
-      group = el('div', { className: 'ajouts-group' }, h);
-      box.append(group);
-      if (no === curNo) curHead = group;
-      lastNo = no;
+  const cur = ctx.viewer.currentPageNumber;
+  listedNo = chapterNoAt(cur);
+  const here = keys.filter((k) => (splitKey(k).no || '') === listedNo);
+  const chapter = chapterAt(cur)?.title;
+  if (chapter) box.append(el('div', { className: 'dir ajouts-chap', textContent: chapter }));
+  if (!here.length) box.append(el('div', { className: 'empty-note', textContent: chapter ? 'Rien de rédigé dans ce chapitre.' : 'Rien de rédigé avant le premier chapitre.' }));
+  for (const [name, ex] of [['Démonstrations', false], ['Exercices', true]]) {
+    const group = here.filter((k) => isExercise(splitKey(k).label) === ex);
+    if (!group.length) continue;
+    const grid = el('div', { className: 'ajouts-grid', role: 'group', 'aria-label': name });
+    for (const key of group) {
+      const { label } = splitKey(key), d = ctx.demos[key], title = cleanTitle(d.title, label);
+      grid.append(el('button', {
+        className: 'ajout' + (openDemo?.key === key ? ' cur' : '') + (d.page === cur ? ' here' : ''),
+        dataset: { key }, 'aria-label': label, title: `${label}${title ? ' — ' + texText(title) : ''}${d.page ? `\np. ${d.page}` : ''}`,
+        onclick: () => openDemoByKey(key),
+      }, label.match(/\d.*$/)?.[0] || shortLabel(label),
+      isNew(d) ? el('span', { className: 'dot-new' }) : null));
     }
-    const title = cleanTitle(d.title, label);
-    const t = el('span', { className: 'ajout-title' });
-    if (rich && /\$/.test(title)) t.innerHTML = md.renderInline(title); else t.textContent = texText(title);
-    group.append(el('button', {
-      className: 'item ajout' + (ex ? ' is-ex' : '') + (openDemo?.key === key ? ' cur' : '') + (d.page === cur ? ' here' : ''),
-      dataset: { key }, title: `${label}${title ? ' — ' + texText(title) : ''}\nClic : ouvrir sous l'énoncé`,
-      onclick: () => openDemoByKey(key),
-    }, el('span', { className: 'ajout-kind', 'aria-hidden': 'true' }),
-    el('span', { className: 'ajout-label', textContent: shortLabel(label) }),
-    t,
-    isNew(d) ? el('span', { className: 'dot-new', title: 'Nouveau' }) : null,
-    el('span', { className: 'ol-page', textContent: d.page || '' })));
+    box.append(el('div', { className: 'ajouts-kind', textContent: name }), grid);
   }
-  // The current chapter's additions are in view (the first time; after that the list stays where it was).
-  if (keep) box.scrollTop = keep;
-  else if (curHead) requestAnimationFrame(() => { box.scrollTop = curHead.offsetTop - box.offsetTop - 4; });
 }
 function markListOpen() {
   let cur = null;
   document.querySelectorAll('#pane-ajouts .ajout').forEach((b) => { const on = b.dataset.key === openDemo?.key; b.classList.toggle('cur', on); if (on) cur = b; });
-  // The open one stays in view in the list (below the sticky headers).
+  // The open one stays in view in the list (below the sticky chapter title).
   if (cur && tabShown('ajouts')) {
     const box = $('pane-ajouts'), r = cur.getBoundingClientRect(), b = box.getBoundingClientRect();
-    if (r.top < b.top + 70 || r.bottom > b.bottom - 8) box.scrollTop += r.top - b.top - b.height / 3;
+    if (r.top < b.top + 40 || r.bottom > b.bottom - 8) box.scrollTop += r.top - b.top - b.height / 3;
   }
 }
 function markSeen() {
@@ -445,7 +428,10 @@ function markSeen() {
   refreshDemos();
 }
 on('tab', (t) => { if (t === 'ajouts') renderAjouts(); });
-on('page', (n) => { document.querySelectorAll('#pane-ajouts .ajout').forEach((b) => b.classList.toggle('here', ctx.demos[b.dataset.key]?.page === n)); });
+on('page', (n) => {
+  if (tabShown('ajouts') && listedNo !== null && chapterNoAt(n) !== listedNo) { renderAjouts(); return; }
+  document.querySelectorAll('#pane-ajouts .ajout').forEach((b) => b.classList.toggle('here', ctx.demos[b.dataset.key]?.page === n));
+});
 
 // Next / previous addition from where the reader is (or from the card open).
 async function step(dir) {
@@ -476,7 +462,7 @@ async function loadDemos(file, { announce = false } = {}) {
   emit('demos');
   if (announce) {
     const added = Object.keys(ctx.demos).filter((k) => !before.has(k));
-    if (added.length) toast(`${added.length} nouvel${added.length > 1 ? 's' : ''} ajout${added.length > 1 ? 's' : ''} de l'agent`, { action: { label: 'Voir', run: () => run('side-tab', 'ajouts') } });
+    if (added.length) toast(added.length > 1 ? `${added.length} nouveaux ajouts de l'agent` : "1 nouvel ajout de l'agent", { action: { label: 'Voir', run: () => run('side-tab', 'ajouts') } });
   }
 }
 const clearCaches = () => { infoCache.clear(); geoCache.clear(); placeCache.clear(); };

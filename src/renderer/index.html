@@ -56,7 +56,7 @@
     <button id="btn-palette" title="Recherche rapide : démonstrations, éléments du cours, sommaire, post-it, fichiers, commandes (Ctrl+K)">
       <svg class="i"><use href="#i-search"/></svg><span class="ph">Rechercher, aller à…</span><span class="keys"><kbd>Ctrl</kbd><kbd>K</kbd></span>
     </button>
-    <span class="grow"></span>
+    <div id="pins" role="group" aria-label="Fichiers en accès rapide"></div>
     <label id="page-box" class="seg" title="Page (Ctrl+G)"><input id="page-num" type="text" inputmode="numeric" aria-label="Page"><span class="of">/</span><span id="page-count">–</span></label>
     <div class="seg" role="group" aria-label="Zoom">
       <button id="btn-zoom-out" class="icon" title="Zoom − (Ctrl+−)" aria-label="Zoom moins"><svg class="i"><use href="#i-minus"/></svg></button>
@@ -161,6 +161,12 @@
   <dialog id="help" aria-label="Raccourcis clavier">
     <div class="help-head"><h2>Raccourcis clavier</h2><button id="help-close" class="icon" aria-label="Fermer"><svg class="i"><use href="#i-x"/></svg></button></div>
     <div id="help-list" tabindex="-1"></div>
+  </dialog>
+
+  <dialog id="news" aria-labelledby="news-title">
+    <h2 id="news-title">Quoi de neuf dans la Liseuse</h2>
+    <ul id="news-list"></ul>
+    <div class="row"><button id="news-ok" autofocus>C'est parti</button></div>
   </dialog>
 
   <dialog id="cdp-login">

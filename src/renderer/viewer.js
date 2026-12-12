@@ -2,7 +2,7 @@
 // pdf.js draws only the pages near the screen and keeps a small buffer of drawn pages; canvases are capped
 // (maxCanvasPixels) and a sharp "detail" canvas covers the visible part when zoomed in, which keeps memory
 // low on a laptop.
-import { $, api, ctx, emit, on, saveSoon, relName, idle, command, chapterAt, el, anchorAt } from './core.js';
+import { $, api, ctx, emit, on, saveSoon, saveNow, relName, idle, command, chapterAt, el, anchorAt } from './core.js';
 
 const pdfjsLib = await import('../../node_modules/pdfjs-dist/build/pdf.min.mjs');
 globalThis.pdfjsLib = pdfjsLib;
@@ -10,6 +10,11 @@ const { EventBus, PDFViewer, PDFLinkService, PDFFindController, LinkTarget } =
   await import('../../node_modules/pdfjs-dist/web/pdf_viewer.mjs');
 const NM = new URL('../../node_modules/', import.meta.url).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = NM + 'pdfjs-dist/build/pdf.worker.min.mjs';
+
+// After a jump, pdf.js gives the focus to the page's text once it is drawn, and the browser then scrolls to the
+// top of that page: a link to a section landed on its page only. The focus must not move the page.
+const focus = HTMLElement.prototype.focus;
+HTMLElement.prototype.focus = function (opts) { return focus.call(this, this.classList.contains('textLayer') ? { ...opts, preventScroll: true } : opts); };
 
 const container = $('viewerContainer');
 const eventBus = new EventBus();
@@ -27,7 +32,7 @@ let loadingTask = null;
 const back = [], fwd = [];
 
 // Remember where we were before any jump, for Back/Forward.
-const here = () => (ctx.currentFile ? { file: ctx.currentFile, page: viewer.currentPageNumber } : null);
+const here = () => (ctx.currentFile ? { file: ctx.currentFile, ...topPos() } : null);
 export function pushHistory() { const h = here(); if (h) { back.push(h); fwd.length = 0; if (back.length > 200) back.shift(); } updateHistoryButtons(); }
 for (const fn of ['goToDestination', 'goToPage']) {
   const orig = linkService[fn].bind(linkService);
@@ -35,9 +40,12 @@ for (const fn of ['goToDestination', 'goToPage']) {
 }
 function updateHistoryButtons() { $('btn-back').disabled = !back.length; $('btn-fwd').disabled = !fwd.length; }
 
-export async function openFile(file, { page, anchor, history = true } = {}) {
+// page: the page, or with y (0 top, 1 bottom) that place in it; exact: y is the top of the window, not an item's
+// title to show a little below it. Nothing given: the place where the reader left this file.
+let placed = false; // false while a file opens: the positions seen then are not the reader's
+export async function openFile(file, { page, y, x, anchor, exact, history = true } = {}) {
   if (!file) return;
-  if (file === ctx.currentFile && ctx.pdfDoc) { jump({ page, anchor }, history); return; }
+  if (file === ctx.currentFile && ctx.pdfDoc) { jump({ page, y, x, anchor, exact }, history); return; }
   if (history) pushHistory();
   let data;
   try { data = await api.readFile(file); } catch { alert(`Impossible d'ouvrir ${file}`); return; }
@@ -50,6 +58,7 @@ export async function openFile(file, { page, anchor, history = true } = {}) {
     });
     doc = await task.promise;
   } catch (e) { alert(`Impossible de lire ${file} : ${e.message || e}`); return; }
+  placed = false;
   const oldTask = loadingTask;
   loadingTask = task;
   ctx.pdfDoc = doc;
@@ -66,12 +75,22 @@ export async function openFile(file, { page, anchor, history = true } = {}) {
   // Recent files, most recent first (the palette and the Files tab show them).
   ctx.state.recent = [file, ...(ctx.state.recent || []).filter((f) => f !== file)].slice(0, 8);
   saveSoon();
-  const startPage = page ?? ctx.state.lastPages[file] ?? 1;
+  const left = ctx.state.lastPos?.[file];
+  const start = page ? { page, y, x, exact } : left ? { ...left, exact: true } : { page: ctx.state.lastPages[file] ?? 1 };
+  start.page = Math.min(start.page, doc.numPages);
   emit('file-opening', file, doc);
   eventBus.on('pagesinit', function once() {
     eventBus.off('pagesinit', once);
     viewer.currentScaleValue = ctx.state.scale || 'page-width';
-    if (anchor) linkService.setHash(anchor); else viewer.currentPageNumber = Math.min(startPage, doc.numPages);
+    if (anchor) linkService.setHash(anchor);
+    else {
+      showPlace(start);
+      // Pages of different sizes get their real height a little later: place again, unless the reader has moved.
+      const at = container.scrollTop;
+      const again = () => { eventBus.off('pagesloaded', again); if (doc === ctx.pdfDoc && Math.abs(container.scrollTop - at) < 2) showPlace(start); };
+      eventBus.on('pagesloaded', again);
+    }
+    placed = true;
     pageChanged(viewer.currentPageNumber);
     reportCurrent();
     emit('file-opened', file, doc);
@@ -88,10 +107,18 @@ function setTitle(file) {
   document.title = `${name} — Liseuse`;
 }
 
-export function jump({ page, anchor }, history = true) {
+// Scrolls to a place of the open PDF. An item's title (y) is shown a little below the top of the window.
+export function showPlace({ page, y, x, exact }) {
+  const div = viewer.getPageView(page - 1)?.div;
+  if (!Number.isFinite(y) || !div) { viewer.currentPageNumber = page; return; }
+  container.scrollTop = div.offsetTop + div.clientTop + y * div.clientHeight - (exact || y <= 0 ? 0 : 24);
+  if (Number.isFinite(x)) container.scrollLeft = x * container.scrollWidth;
+}
+
+export function jump({ page, y, x, anchor, exact }, history = true) {
   if (history && (page || anchor)) pushHistory();
   if (anchor) linkService.setHash(anchor);
-  else if (page) viewer.currentPageNumber = page;
+  else if (page) showPlace({ page, y, x, exact });
 }
 
 export function reportCurrent() {
@@ -123,7 +150,11 @@ eventBus.on('scalechanging', ({ presetValue, scale }) => {
   $('zoom-label').textContent = `${Math.round(scale * 100)} %`;
   $('zoom-label').classList.toggle('on', presetValue === 'page-width');
 });
-eventBus.on('updateviewarea', () => emit('viewarea'));
+eventBus.on('updateviewarea', () => {
+  if (placed && ctx.currentFile) { (ctx.state.lastPos ??= {})[ctx.currentFile] = topPos(); saveSoon(); }
+  emit('viewarea');
+});
+window.addEventListener('beforeunload', () => saveNow());
 eventBus.on('pagerendered', ({ source, pageNumber, isDetailView }) => {
   if (isDetailView || !source?.div) return;
   keepImageColours(source.div, pageNumber);
@@ -139,8 +170,8 @@ $('page-num').addEventListener('change', (e) => {
 $('page-num').addEventListener('focus', (e) => e.target.select());
 $('page-num').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.target.value = viewer.currentPageNumber; container.focus(); } });
 
-export function goBack() { const h = back.pop(); if (!h) return; const c = here(); if (c) fwd.push(c); updateHistoryButtons(); openFile(h.file, { page: h.page, history: false }); }
-export function goFwd() { const h = fwd.pop(); if (!h) return; const c = here(); if (c) back.push(c); updateHistoryButtons(); openFile(h.file, { page: h.page, history: false }); }
+export function goBack() { const h = back.pop(); if (!h) return; const c = here(); if (c) fwd.push(c); updateHistoryButtons(); openFile(h.file, { ...h, exact: true, history: false }); }
+export function goFwd() { const h = fwd.pop(); if (!h) return; const c = here(); if (c) back.push(c); updateHistoryButtons(); openFile(h.file, { ...h, exact: true, history: false }); }
 updateHistoryButtons();
 
 export const zoom = (f) => { if (ctx.pdfDoc) viewer.currentScale = Math.min(5, Math.max(0.25, viewer.currentScale * f)); };
@@ -154,7 +185,14 @@ window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer
 
 // Where the middle of the viewer is: page number and height within the page (0 top, 1 bottom).
 export function centerPos() {
-  const mid = container.scrollTop + container.clientHeight / 2;
+  const p = posAt(container.scrollTop + container.clientHeight / 2);
+  return { page: p.page, y: Math.min(1, Math.max(0, p.y)) };
+}
+// What is at the very top of the window (y < 0: the gap above the page), and how far right it is scrolled.
+function topPos() {
+  return { ...posAt(container.scrollTop), x: container.scrollLeft / (container.scrollWidth || 1) };
+}
+function posAt(mid) {
   const n = ctx.pdfDoc?.numPages || 0;
   let lo = 0, hi = n - 1, found = -1;
   while (lo <= hi) { // pages are stacked: binary search on their bottom edge
@@ -164,7 +202,7 @@ export function centerPos() {
   }
   if (found < 0) return { page: viewer.currentPageNumber || 1, y: 0.5 };
   const div = viewer.getPageView(found).div;
-  return { page: found + 1, y: Math.min(1, Math.max(0, (mid - div.offsetTop) / div.offsetHeight)) };
+  return { page: found + 1, y: (mid - div.offsetTop - div.clientTop) / div.clientHeight };
 }
 
 // ---------- text of a page: one pdf.js request per page, shared by every module ----------
@@ -293,9 +331,9 @@ eventBus.on('updatefindmatchescount', ({ matchesCount: m }) => {
 // The open PDF was replaced by a new version (Cahier de Prépa): open the new one at the same page.
 export function reopenCurrent() {
   if (!ctx.currentFile) return;
-  const file = ctx.currentFile, page = viewer.currentPageNumber;
+  const file = ctx.currentFile, at = topPos();
   ctx.currentFile = null; ctx.pdfDoc = null;
-  openFile(file, { page, history: false });
+  openFile(file, { ...at, exact: true, history: false });
 }
 
 // ---------- commands ----------
@@ -320,4 +358,4 @@ $('btn-zoom-out').onclick = () => zoom(1 / 1.1);
 $('zoom-label').onclick = fitWidth;
 $('btn-dark').onclick = () => toggleDark();
 $('btn-find').onclick = () => toggleFind();
-api.onShowPage(({ file, page, anchor }) => openFile(file, { page, anchor }));
+api.onShowPage(({ file, page, y, anchor }) => openFile(file, { page, y, anchor }));

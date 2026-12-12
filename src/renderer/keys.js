@@ -8,7 +8,7 @@ const typing = () => {
   const a = document.activeElement;
   return a && (['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName) || a.isContentEditable);
 };
-const modalOpen = () => $('palette').open || $('help').open || $('cdp-login').open;
+const modalOpen = () => $('palette').open || $('help').open || $('cdp-login').open || $('news').open;
 
 document.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase(), c = e.code;
@@ -31,6 +31,7 @@ document.addEventListener('keydown', (e) => {
   if (ctrl && (k === '+' || k === '=' || c === 'NumpadAdd')) return go('zoom-in');
   if (ctrl && (k === '-' || c === 'NumpadSubtract')) return go('zoom-out');
   if (ctrl && (k === '0' || c === 'Digit0' || c === 'Numpad0')) return go('zoom-fit');
+  if (e.altKey && !ctrl && /^Digit[1-4]$/.test(c)) return go('open-pin', +c.slice(5) - 1);
   if (e.altKey && k === 'arrowleft') return go('back');
   if (e.altKey && k === 'arrowright') return go('forward');
   if (k === 'escape') {
