@@ -2,7 +2,35 @@
 
 Lecteur PDF pour relire le cours de maths : le poly du prof, les démonstrations et corrections d'exercices faites en classe (rédigées chaque soir par un agent d'après les notes des secrétaires et affichées sous leur énoncé), tes post-it, et un agent Claude qui répond aux questions sur le cours ouvert.
 
-## Lancer
+## Installer
+
+| Ordinateur | Fichier à télécharger |
+|---|---|
+| Windows | `Liseuse-Setup-x.y.z.exe`, sur la [page de la dernière version](https://github.com/joan-gnz/liseuse/releases/latest) |
+| Mac avec une puce Apple (M1 et suivantes) | [Liseuse-mac-arm64.dmg](https://github.com/joan-gnz/liseuse/releases/latest/download/Liseuse-mac-arm64.dmg) |
+| Mac avec un processeur Intel | [Liseuse-mac-x64.dmg](https://github.com/joan-gnz/liseuse/releases/latest/download/Liseuse-mac-x64.dmg) |
+| Chromebook, processeur Intel ou AMD | [Liseuse-chromebook-amd64.deb](https://github.com/joan-gnz/liseuse/releases/latest/download/Liseuse-chromebook-amd64.deb) |
+| Chromebook, processeur ARM (MediaTek, Snapdragon…) | [Liseuse-chromebook-arm64.deb](https://github.com/joan-gnz/liseuse/releases/latest/download/Liseuse-chromebook-arm64.deb) |
+
+**Mac** (menu Pomme > « À propos de ce Mac » donne la puce)
+
+1. Ouvre le `.dmg` et glisse Liseuse dans le dossier Applications.
+2. Ouvre Liseuse. macOS la bloque, parce qu'elle n'est pas signée par un compte développeur Apple payant : ferme ce message.
+3. Dans Réglages Système > Confidentialité et sécurité, en bas, clique « Ouvrir quand même ». C'est à faire une fois par version installée.
+
+Les raccourcis marchent avec Cmd comme avec Ctrl.
+
+**Chromebook** (il faut un Chromebook qui accepte Linux ; un établissement peut l'avoir bloqué)
+
+1. Active Linux : Paramètres > À propos de ChromeOS > Environnement de développement Linux > Configurer.
+2. Dans l'application Fichiers, double-clique sur le `.deb`, puis « Installer ». Liseuse apparaît ensuite dans le lanceur, avec les applications Linux. Si l'installation est refusée, c'est sans doute l'autre fichier : essaie-le.
+3. Pour lire tes PDF : clic droit sur leur dossier dans Fichiers, « Partager avec Linux ». La Liseuse les trouve alors dans `/mnt/chromeos/MyFiles`.
+
+Le Linux du Chromebook n'a pas de trousseau : le mot de passe Cahier de Prépa y est enregistré sans vrai chiffrement.
+
+**Mises à jour** : automatiques sous Windows seulement. Sur Mac et Chromebook, télécharge le nouveau fichier et réinstalle par-dessus ; tes post-it sont gardés. Les démonstrations, elles, arrivent toutes seules partout.
+
+## Lancer depuis les sources
 
 ```
 npm install      # une fois par PC
@@ -97,7 +125,7 @@ Les raccourcis Ctrl+1…4 et Ctrl+0 marchent aussi sur un clavier AZERTY (sans M
 
 Les discussions et les post-it sont partagés entre tes PC : ils sont enregistrés dans `data/`, dans le dossier OneDrive de la Liseuse, et une question posée sur un PC apparaît sur l'autre dès que OneDrive a synchronisé. Pour qu'un poly ait les mêmes discussions sur les deux PC, il doit être au même endroit dans le dossier utilisateur (par exemple `Bureau\Cahier de Prépa\Maths…`).
 
-**Mise à jour depuis Cahier de Prépa** : à chaque lancement, la Liseuse met à jour en arrière-plan les documents de maths et de physique dans `Bureau\Cahier de Prépa`, rangés comme sur le site. Les nouveaux documents sont ajoutés. Un document modifié sur le site remplace l'ancien, qui est gardé dans `Cahier de Prépa\.anciennes versions`. Un document supprimé du site reste sur le PC. L'état s'affiche dans la barre du haut (survole-le pour le détail, clique pour relancer). La première fois sur chaque PC, la Liseuse demande l'identifiant et le mot de passe Cahier de Prépa ; ils restent sur ce PC, chiffrés par Windows.
+**Mise à jour depuis Cahier de Prépa** : à chaque lancement, la Liseuse met à jour en arrière-plan les documents de maths et de physique dans `Bureau\Cahier de Prépa`, rangés comme sur le site. Les nouveaux documents sont ajoutés. Un document modifié sur le site remplace l'ancien, qui est gardé dans `Cahier de Prépa\.anciennes versions`. Un document supprimé du site reste sur le PC. L'état s'affiche dans la barre du haut (survole-le pour le détail, clique pour relancer). La première fois sur chaque PC, la Liseuse demande l'identifiant et le mot de passe Cahier de Prépa ; ils restent sur ce PC, chiffrés par le système (sauf sur Chromebook).
 
 Quand un poly est remplacé, ses discussions sont rattachées aux éléments de la nouvelle version (par le titre, le numéro et le début du texte). Une note en fin de discussion signale que les pages citées avant renvoient à l'ancienne version. Une discussion dont l'élément n'existe plus est gardée dans la liste des discussions, sous « Introuvables dans la nouvelle version du poly ».
 
@@ -117,6 +145,8 @@ La liseuse existe en deux éditions, choisies automatiquement :
 Anthropic n'autorise pas une application tierce à utiliser la connexion claude.ai de ses utilisateurs : d'où le connecteur, qui laisse chacun utiliser son propre Claude, plutôt qu'un Claude intégré pour les autres.
 
 **Publier une version** : augmenter `version` dans `package.json`, mettre à jour `VERSION` et les trois nouveautés dans `src/renderer/news.js` (petite fenêtre montrée une seule fois, au premier lancement de la version), puis `npm run release` (avec `GH_TOKEN` défini, ou `gh auth token`) : l'installeur est publié sur GitHub Releases, et les liseuses installées se mettent à jour seules au lancement suivant. `npm run dist` construit l'installeur dans `dist/` sans le publier. Si l'envoi de l'installeur s'arrête en route (connexion instable), finir à la main : copier `dist/Liseuse Setup x.y.z.exe` en `Liseuse-Setup-x.y.z.exe`, puis `gh release upload vx.y.z Liseuse-Setup-x.y.z.exe dist/latest.yml --clobber`. Sans certificat de signature, Windows SmartScreen affiche « Windows a protégé votre ordinateur » à la première installation : « Informations complémentaires », puis « Exécuter quand même ».
+
+**Mac et Chromebook** : leurs installeurs ne se construisent pas sous Windows. GitHub s'en charge (`.github/workflows/mac-chromeos.yml`) : dès qu'une version est publiée, il construit les quatre fichiers, installe et lance chacun sur une vraie machine Mac ou Linux (`tools/smoke.mjs`), puis les ajoute à la version si les quatre essais passent. À la main : `gh workflow run mac-chromeos.yml -f tag=vx.y.z`. Chaque envoi de code qui touche à l'application fait les mêmes essais, sans rien publier.
 
 Test de l'édition partagée depuis les sources : `LISEUSE_EDITION=partagee` (avec `LISEUSE_USERDATA` pour ne pas toucher à ton état), `LISEUSE_DEMOS_NOW=1` pour télécharger les démonstrations tout de suite.
 
