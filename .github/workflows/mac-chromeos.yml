@@ -1,0 +1,81 @@
+# Builds the Mac and Chromebook installers, which cannot be built on Windows, installs each one and runs it.
+# - every push that touches the app: build and test only (files kept as artifacts of the run);
+# - a published release: the installers are added to it;
+# - by hand: `gh workflow run mac-chromeos.yml -f tag=v1.0.1` adds them to that release.
+name: Mac et ChromeOS
+on:
+  push:
+    branches: ['**']
+    paths: ['src/**', 'tools/**', 'package.json', 'package-lock.json', '.github/workflows/mac-chromeos.yml']
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version à compléter (par exemple v1.0.1)
+        required: true
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac-arm64, os: macos-latest, script: 'dist:mac' }
+          - { name: mac-x64, os: macos-15-intel, script: 'dist:mac' }
+          - { name: chromebook-x64, os: ubuntu-24.04, script: 'dist:linux' }
+          - { name: chromebook-arm64, os: ubuntu-24.04-arm, script: 'dist:linux' }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      LISEUSE_NO_CDP: '1'
+      LISEUSE_USERDATA: ${{ github.workspace }}/essai/profil
+      LISEUSE_CAPTURE: ${{ github.workspace }}/essai
+      LISEUSE_SCRIPT: ${{ github.workspace }}/tools/smoke.mjs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run ${{ matrix.script }}
+      - name: Install and run (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p essai
+          hdiutil attach dist/*.dmg -mountpoint /tmp/liseuse
+          cp -R /tmp/liseuse/Liseuse.app /Applications/
+          codesign --verify --deep --strict --verbose=2 /Applications/Liseuse.app
+          /Applications/Liseuse.app/Contents/MacOS/Liseuse 2>&1 | tee essai/journal.txt
+          grep -q 'SMOKE PASSED' essai/journal.txt
+      - name: Install and run (Chromebook)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p essai
+          sudo apt-get update -q
+          sudo apt-get install -y xvfb ./dist/*.deb
+          xvfb-run -a /opt/Liseuse/liseuse 2>&1 | tee essai/journal.txt
+          grep -q 'SMOKE PASSED' essai/journal.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/*.dmg
+            dist/*.deb
+            essai/*.png
+            essai/journal.txt
+  publish:
+    if: github.event_name != 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: files }
+      - run: gh release upload "$TAG" files/*/dist/*.dmg files/*/dist/*.deb --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
