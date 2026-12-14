@@ -7,7 +7,9 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win",
-    "release": "electron-builder --win --publish always"
+    "release": "electron-builder --win --publish always",
+    "dist:mac": "electron-builder --mac --publish never --config tools/builder-unix.cjs",
+    "dist:linux": "electron-builder --linux --publish never --config tools/builder-unix.cjs"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
@@ -40,11 +42,27 @@
       "oneClick": true,
       "perMachine": false
     },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.education",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "Liseuse-mac-${arch}.${ext}"
+    },
+    "linux": {
+      "target": "deb",
+      "category": "Education",
+      "executableName": "liseuse",
+      "synopsis": "Liseuse de cours PDF",
+      "maintainer": "joan-gnz <213219714+joan-gnz@users.noreply.github.com>",
+      "artifactName": "Liseuse-chromebook-${arch}.${ext}"
+    },
     "fileAssociations": [
       {
         "ext": "pdf",
         "name": "Document PDF",
-        "role": "Viewer"
+        "role": "Viewer",
+        "mimeType": "application/pdf"
       }
     ],
     "publish": {
@@ -59,5 +77,6 @@
       "en-US"
     ]
   },
-  "repository": "https://github.com/joan-gnz/liseuse"
+  "repository": "https://github.com/joan-gnz/liseuse",
+  "homepage": "https://github.com/joan-gnz/liseuse"
 }

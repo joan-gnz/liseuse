@@ -11,6 +11,7 @@ api.cdp.onStatus(async (s) => {
   b.hidden = false;
   b.dataset.state = s.state;
   if (s.state === 'login') {
+    if (s.plain) $('cdp-where').textContent = 'Les identifiants restent sur cet ordinateur, mais sans chiffrement : le Linux du Chromebook n\'en propose pas.';
     b.querySelector('span').textContent = 'Cahier de Prépa : se connecter';
     b.title = 'Connecte-toi pour que les documents se mettent à jour à chaque lancement';
     if (s.text || s.ask) showLogin(s.text || '');

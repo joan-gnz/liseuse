@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, nativeTheme, clipboard } from 'electron';
+import { app, BrowserWindow, Menu, ipcMain, dialog, shell, safeStorage, nativeTheme, clipboard } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
@@ -109,7 +109,8 @@ function route(url) {
 
 ipcMain.handle('state:get', async () => {
   const s = await loadState();
-  const argPdf = pdfFromArgs(process.argv, process.cwd());
+  const argPdf = openAtStart || pdfFromArgs(process.argv, process.cwd());
+  openAtStart = null;
   if (argPdf) s.openFile = argPdf;
   return s;
 });
@@ -298,6 +299,24 @@ function pdfFromArgs(argv, cwd) {
   return a ? path.resolve(cwd || process.cwd(), a) : null;
 }
 
+// macOS does not use the command line: it sends this event, possibly before the window exists.
+let openAtStart = null;
+app.on('open-file', (e, file) => {
+  e.preventDefault();
+  if (win && !win.webContents.isLoading()) win.webContents.send('show-page', { file });
+  else openAtStart = file;
+});
+
+// macOS: the default menu would take Cmd+M, Cmd+0 and Cmd+plus/minus, which are shortcuts of the reader.
+// The Edit menu is needed for copy and paste.
+function macMenu() {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { role: 'appMenu' },
+    { role: 'editMenu' },
+    { label: 'Fenêtre', submenu: [{ role: 'togglefullscreen' }, { role: 'close' }] },
+  ]));
+}
+
 // One window only: opening another PDF from Explorer sends it to the running Liseuse.
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -310,6 +329,13 @@ if (!app.requestSingleInstanceLock()) {
     if (pdf) win.webContents.send('show-page', { file: pdf });
   });
   app.whenReady().then(async () => {
+    if (process.platform === 'darwin') macMenu();
+    // Chromebook: its Linux has no keyring, so the system cannot encrypt the Cahier de Prépa login. It is then
+    // only readable by this user (file mode 600), and the login window says so.
+    if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') {
+      safeStorage.setUsePlainTextEncryption(true);
+      plainLogin = true;
+    }
     await moveLocalConvs().catch(() => {});
     watchShared().catch(() => {});
     createWindow();
@@ -321,7 +347,8 @@ if (!app.requestSingleInstanceLock()) {
       setInterval(sync, 30 * 60 * 1000);
       if (process.env.LISEUSE_DEMOS_NOW) sync();
     }
-    if (app.isPackaged) {
+    // macOS refuses to update an unsigned app, and the .deb needs the administrator: Windows only.
+    if (app.isPackaged && process.platform === 'win32') {
       import('electron-updater').then((m) => (m.default || m).autoUpdater.checkForUpdatesAndNotify()).catch(() => {});
     }
   });
@@ -330,13 +357,14 @@ app.on('window-all-closed', () => app.quit());
 
 // ---------- Cahier de Prépa: documents kept up to date in the background ----------
 // The documents live in Bureau\Cahier de Prépa on each PC. The login is stored on this PC only,
-// encrypted by Windows (safeStorage), never in the OneDrive folder.
+// encrypted by the system (safeStorage), never in the OneDrive folder.
 const cdpRoot = () => path.join(app.getPath('desktop'), 'Cahier de Prépa');
 const credFile = () => path.join(app.getPath('userData'), 'cdp-login.bin');
 async function readCredentials() {
   try { return JSON.parse(safeStorage.decryptString(await fs.readFile(credFile()))); } catch { return null; }
 }
 const cdpStatus = (s) => win?.webContents.send('cdp:status', s);
+let plainLogin = false; // no keyring on this computer (Chromebook)
 let cdpRunning = false;
 let cdpAsked = false; // the login window opens by itself once per launch
 
@@ -367,7 +395,7 @@ async function moveConvs({ from, to }) {
 async function startCdpSync() {
   if (cdpRunning || process.env.LISEUSE_NO_CDP) return;
   const cred = await readCredentials();
-  if (!cred) { cdpStatus({ state: 'login', ask: !cdpAsked }); cdpAsked = true; return; }
+  if (!cred) { cdpStatus({ state: 'login', ask: !cdpAsked, plain: plainLogin }); cdpAsked = true; return; }
   cdpRunning = true;
   cdpStatus({ state: 'running', text: 'Cahier de Prépa : connexion…' });
   const replaced = [];
@@ -389,7 +417,7 @@ async function startCdpSync() {
         ...r.moved.map((f) => '→ ' + path.relative(cdpRoot(), f)), ...r.failed.map((f) => '✗ ' + f)].join('\n'),
     });
   } catch (e) {
-    if (e instanceof LoginError) cdpStatus({ state: 'login', text: e.message });
+    if (e instanceof LoginError) cdpStatus({ state: 'login', text: e.message, plain: plainLogin });
     else cdpStatus({ state: 'error', text: 'Cahier de Prépa : pas de mise à jour (hors ligne ?)', detail: String(e.message || e) });
   } finally {
     cdpRunning = false;
@@ -397,9 +425,9 @@ async function startCdpSync() {
 }
 
 ipcMain.handle('cdp:login', async (_e, login, password) => {
-  if (!safeStorage.isEncryptionAvailable()) return "Le chiffrement Windows n'est pas disponible.";
+  if (!safeStorage.isEncryptionAvailable()) return "Le chiffrement du système n'est pas disponible.";
   await fs.mkdir(app.getPath('userData'), { recursive: true });
-  await fs.writeFile(credFile(), safeStorage.encryptString(JSON.stringify({ login, password })));
+  await fs.writeFile(credFile(), safeStorage.encryptString(JSON.stringify({ login, password })), { mode: 0o600 });
   startCdpSync();
   return null;
 });
@@ -434,6 +462,8 @@ ipcMain.handle('claude:connect', async (_e, target) => {
 // A question for the student's own Claude: copied, then Claude Desktop is brought up (or its download page).
 ipcMain.handle('claude:ask', async (_e, prompt) => {
   clipboard.writeText(prompt);
+  // Linux does not say whether an app answers claude://. Without Claude Desktop, paste in claude.ai.
+  if (process.platform === 'linux' && !desktopStatus().installed) { await shell.openExternal('https://claude.ai/new'); return 'desktop'; }
   try { await shell.openExternal('claude://'); return 'desktop'; }
   catch { await shell.openExternal('https://claude.ai/download'); return 'download'; }
 });

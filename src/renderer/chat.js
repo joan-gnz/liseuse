@@ -535,7 +535,7 @@ async function connectCard() {
     const err = await api.claude.connect(target);
     if (err) return say(err);
     say(target === 'code' ? 'Ajoutée à Claude Code. Démarre une nouvelle session claude pour l\'utiliser.'
-      : 'Connectée. Quitte complètement Claude Desktop (icône près de l\'horloge, Quitter) puis rouvre-le.');
+      : 'Connectée. Quitte complètement Claude Desktop (pas seulement sa fenêtre) puis rouvre-le.');
   };
   if (st.connected) {
     box.classList.add('ok');

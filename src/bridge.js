@@ -56,7 +56,13 @@ export function connectorCommand({ exe, script, userData, appDir }) {
 
 // Claude Desktop keeps its configuration in %APPDATA%\Claude, or inside its package when installed from the
 // Microsoft Store. Every one found is updated; none found: the usual one is created.
+// macOS: ~/Library/Application Support/Claude; Linux: ~/.config/Claude.
 function desktopConfigs() {
+  if (process.platform !== 'win32') {
+    const base = process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support')
+      : process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+    return [path.join(base, 'Claude', 'claude_desktop_config.json')];
+  }
   const roaming = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
   const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   const found = [path.join(roaming, 'Claude')];
@@ -91,11 +97,17 @@ const quote = (s) => (/[\s"]/.test(s) ? `"${s.replaceAll('"', '\\"')}"` : s);
 export function claudeCodeCommand(entry) {
   return ['claude', 'mcp', 'add', '--scope', 'user', 'liseuse', '--env', 'ELECTRON_RUN_AS_NODE=1', '--', entry.command, ...entry.args].map(quote).join(' ');
 }
+// An app opened from the macOS or ChromeOS launcher does not get the PATH of the terminal: add the usual places.
+const cliEnv = () => (process.platform === 'win32' ? process.env : {
+  ...process.env,
+  PATH: [process.env.PATH, path.join(os.homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).join(':'),
+});
 export function connectClaudeCode(entry) {
+  const opts = { shell: process.platform === 'win32', windowsHide: true, env: cliEnv() };
   const args = ['mcp', 'add', '--scope', 'user', 'liseuse', '--env', 'ELECTRON_RUN_AS_NODE=1', '--', entry.command, ...entry.args];
   return new Promise((ok, ko) => {
-    execFile('claude', ['mcp', 'remove', '--scope', 'user', 'liseuse'], { shell: process.platform === 'win32', windowsHide: true }, () => {
-      execFile('claude', args.map((a) => (process.platform === 'win32' ? quote(a) : a)), { shell: process.platform === 'win32', windowsHide: true },
+    execFile('claude', ['mcp', 'remove', '--scope', 'user', 'liseuse'], opts, () => {
+      execFile('claude', args.map((a) => (process.platform === 'win32' ? quote(a) : a)), opts,
         (err, _out, stderr) => (err ? ko(new Error(stderr?.trim() || "Claude Code n'est pas installé.")) : ok()));
     });
   });

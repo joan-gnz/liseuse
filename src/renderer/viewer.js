@@ -349,7 +349,7 @@ command('zoom-out', { title: 'Zoom −', keys: 'Ctrl+−', group: 'Affichage', r
 command('zoom-fit', { title: 'Pleine largeur', keys: 'Ctrl+0', group: 'Affichage', run: fitWidth });
 command('dark-page', { title: 'Page sombre', keys: 'Ctrl+D', group: 'Affichage', run: () => toggleDark() });
 command('find', { title: 'Chercher dans le PDF', keys: 'Ctrl+F', group: 'Navigation', run: () => toggleFind(true) });
-command('reveal', { title: "Afficher le PDF dans l'Explorateur", group: 'Fichiers', run: () => ctx.currentFile && api.reveal(ctx.currentFile) });
+command('reveal', { title: "Afficher le PDF dans l'explorateur de fichiers", group: 'Fichiers', run: () => ctx.currentFile && api.reveal(ctx.currentFile) });
 
 $('btn-back').onclick = goBack;
 $('btn-fwd').onclick = goFwd;
